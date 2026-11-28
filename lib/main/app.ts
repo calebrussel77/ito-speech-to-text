@@ -134,7 +134,7 @@ export function createAppWindow(
 const PILL_MAX_WIDTH = 220
 const PILL_MAX_HEIGHT = 88
 export function createPillWindow(): void {
-  pillWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: PILL_MAX_WIDTH,
     height: PILL_MAX_HEIGHT,
     show: true,
@@ -159,14 +159,15 @@ export function createPillWindow(): void {
     hiddenInMissionControl: true,
   })
 
-  pillWindow.setIgnoreMouseEvents(true, { forward: true })
+  win.setIgnoreMouseEvents(true, { forward: true })
 
-  // Set properties for macOS to ensure it stays on top of full-screen apps
+  // Au-dessus des fenêtres « toujours devant » des autres apps, y compris
+  // celles en plein écran.
+  win.setAlwaysOnTop(true, 'screen-saver', 1)
   if (process.platform === 'darwin') {
-    pillWindow.setAlwaysOnTop(true, 'screen-saver', 1)
-    pillWindow.setFullScreenable(false)
+    win.setFullScreenable(false)
 
-    pillWindow.setVisibleOnAllWorkspaces(true, {
+    win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,
       skipTransformProcessType: true,
     })
@@ -178,16 +179,30 @@ export function createPillWindow(): void {
       ? `${process.env['ELECTRON_RENDERER_URL']}/#/pill`
       : `${pathToFileURL(join(__dirname, '../renderer/index.html'))}#/pill`
 
-  pillWindow.loadURL(pillUrl)
+  win.loadURL(pillUrl)
 
   // Uncomment the next line to open the DevTools for debugging the pill window.
   // This is useful during development to inspect the pill's UI and behavior.
-  // pillWindow.webContents.openDevTools({ mode: 'detach' })
+  // win.webContents.openDevTools({ mode: 'detach' })
 
-  // Clean up the reference when the window is closed.
-  pillWindow.on('closed', () => {
-    pillWindow = null
+  // Une pill remplacée se ferme après que la nouvelle a pris sa place : elle
+  // ne doit pas effacer la référence de celle qui lui succède.
+  win.on('closed', () => {
+    if (pillWindow === win) pillWindow = null
   })
+
+  pillWindow = win
+}
+
+/**
+ * Remplace la pill par une fenêtre neuve. Les fenêtres principales lisent la
+ * pill via `getPillWindow()` à chaque envoi : elles suivent d'elles-mêmes.
+ */
+export function recreatePillWindow(): void {
+  const previous = pillWindow
+  createPillWindow()
+  if (previous && !previous.isDestroyed()) previous.destroy()
+  updatePillPosition()
 }
 
 export function startPillPositioner() {
@@ -214,11 +229,19 @@ const IDLE_TICK_DIVISOR = 8
 /** Le pill affiche un état (enregistrement, traitement) : suivi rapproché. */
 export function setPillBusy(busy: boolean) {
   pillBusy = busy
-  if (busy) updatePillPosition()
+  if (!busy) return
+  updatePillPosition()
+  // Une autre app « toujours devant » a pu passer au-dessus depuis la
+  // dernière dictée : la pill reprend le dessus au moment où elle compte.
+  if (pillWindow && !pillWindow.isDestroyed()) pillWindow.moveTop()
+}
+
+export function isPillBusy(): boolean {
+  return pillBusy
 }
 
 function updatePillPosition() {
-  if (!pillWindow) return
+  if (!pillWindow || pillWindow.isDestroyed()) return
   const settings = store.get(STORE_KEYS.SETTINGS) as SettingsStore | undefined
   const alwaysShown = settings?.showItoBarAlways !== false
   if (!pillBusy && !alwaysShown && pillTicks++ % IDLE_TICK_DIVISOR !== 0) {

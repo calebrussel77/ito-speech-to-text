@@ -37,6 +37,7 @@ import {
   syncLoginItemWithStoredSettings,
   wasAutoLaunchedAtLogin,
 } from './loginItem'
+import { startPillWatchdog } from './pillWatchdog'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -44,6 +45,17 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true },
   },
 ])
+
+// Sous Windows, Chromium arrête de dessiner une fenêtre qu'il croit masquée.
+// Après un verrouillage ou une veille, ce calcul d'occultation se trompe sur
+// les petites fenêtres transparentes « toujours devant » comme la pill, et ne
+// se corrige pas toujours : elle reste affichée mais vide.
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch(
+    'disable-features',
+    'CalculateNativeWinOcclusion',
+  )
+}
 
 const delay = (ms: number) =>
   new Promise(resolve => {
@@ -158,6 +170,7 @@ app.whenReady().then(async () => {
   // Create windows
   const autoLaunchedAtLogin = wasAutoLaunchedAtLogin()
   createAppWindow({ showOnReady: !autoLaunchedAtLogin })
+  startPillWatchdog()
   createPillWindow()
   startPillPositioner()
 
