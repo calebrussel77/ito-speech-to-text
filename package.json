@@ -1,6 +1,6 @@
 {
   "name": "ito",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Ito, a smart voice assistant",
   "main": "./out/main/main.js",
   "bin": {
