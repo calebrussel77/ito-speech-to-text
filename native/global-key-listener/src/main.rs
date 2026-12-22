@@ -85,6 +85,9 @@ fn main() {
                 Err(e) => eprintln!("Error parsing command: {}", e),
             }
         }
+        // Ito holds the other end: closed means it is gone. Without this, a crash
+        // left the keyboard hook running, on every keystroke, until the next logout.
+        std::process::exit(0);
     });
 
     // Spawn heartbeat thread
