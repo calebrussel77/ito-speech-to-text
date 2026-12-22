@@ -7,15 +7,11 @@ import { PaidStatus } from '@/lib/main/sqlite/models'
 import { useEffect, useState, useRef } from 'react'
 import HomeShell from './HomeShell'
 import HomeContent from './contents/HomeContent'
-import ModesContent from './contents/ModesContent'
-import ModelsSettingsContent from './contents/settings/ModelsSettingsContent'
-import DictionaryContent from './contents/DictionaryContent'
-import NotesContent from './contents/NotesContent'
-import SettingsContent from './contents/SettingsContent'
-import AboutContent from './contents/AboutContent'
+import { usePage } from './usePage'
 
 export default function HomeKit() {
   const { currentPage, setCurrentPage } = useMainStore()
+  const Page = usePage(currentPage)
   const { metadata } = useUserMetadataStore()
   const { onboardingCompleted } = useOnboardingStore()
   const { isAuthenticated, user } = useAuth()
@@ -134,35 +130,17 @@ export default function HomeKit() {
     }
   }, [])
 
-  // Render the appropriate content based on current page
-  const renderContent = () => {
-    switch (currentPage) {
-      case 'home':
-        return <HomeContent isStartingTrial={isStartingTrial} />
-      case 'modes':
-        return <ModesContent />
-      case 'models':
-        return <ModelsSettingsContent />
-      case 'dictionary':
-        return <DictionaryContent />
-      case 'notes':
-        return <NotesContent />
-      case 'settings':
-        return <SettingsContent />
-      case 'about':
-        return <AboutContent />
-      default:
-        return <HomeContent />
-    }
-  }
-
   return (
     <HomeShell
       currentPage={currentPage}
       setCurrentPage={setCurrentPage}
       isPro={isPro}
     >
-      {renderContent()}
+      {currentPage === 'home' ? (
+        <HomeContent isStartingTrial={isStartingTrial} />
+      ) : (
+        Page && <Page />
+      )}
     </HomeShell>
   )
 }

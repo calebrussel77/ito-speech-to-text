@@ -109,7 +109,7 @@ let stuckKeyCheckTimer: NodeJS.Timeout | null = null
 
 // Configuration for stuck key detection
 const STUCK_KEY_TIMEOUT = 5000 // 5 seconds
-const STUCK_KEY_CHECK_INTERVAL = 1000 // Check every 1 second
+const STUCK_KEY_CHECK_INTERVAL = 1000 // Check every 1 second, while keys are held
 
 // Function to check for and remove stuck keys
 function checkForStuckKeys() {
@@ -158,6 +158,9 @@ function checkForStuckKeys() {
       keyPressTimestamps.delete(stuckKey)
     }
   }
+
+  // Nothing held: nothing can be stuck until the next keydown re-arms this.
+  if (keyPressTimestamps.size === 0) stopStuckKeyChecker()
 }
 
 // Start the stuck key checking timer
@@ -277,6 +280,7 @@ async function handleKeyEventInMain(event: KeyEvent) {
     if (!keyPressTimestamps.has(normalizedKey)) {
       keyPressTimestamps.set(normalizedKey, Date.now())
     }
+    startStuckKeyChecker()
   } else {
     pressedKeys.delete(normalizedKey)
     keyPressTimestamps.delete(normalizedKey)
@@ -416,9 +420,15 @@ export const startKeyListener = () => {
               // Process the event here in the main process for hotkey detection.
               handleKeyEventInMain(event)
 
-              // Broadcast the raw event to all renderer windows for UI updates.
+              // Seuls les éditeurs de raccourcis écoutent les touches brutes.
+              // La pill (jamais focusable) et une fenêtre cachée n'en font
+              // rien : les servir les réveillait à chaque frappe du système.
               BrowserWindow.getAllWindows().forEach(window => {
-                if (!window.webContents.isDestroyed()) {
+                if (
+                  !window.webContents.isDestroyed() &&
+                  window.isVisible() &&
+                  window.isFocusable()
+                ) {
                   window.webContents.send('key-event', event)
                 }
               })
@@ -457,9 +467,6 @@ export const startKeyListener = () => {
 
     // Register all configured hotkeys with the listener
     registerAllHotkeys()
-
-    // Start the stuck key checker
-    startStuckKeyChecker()
 
     // Start heartbeat monitoring
     lastHeartbeatReceived = Date.now()

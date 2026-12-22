@@ -1,5 +1,5 @@
 import { Notification } from 'electron'
-import { mainWindow } from './app'
+import { openMainWindow, sendWhenLoaded } from './app'
 import { IPC_EVENTS } from '../types/ipc'
 
 /**
@@ -34,13 +34,6 @@ export function showNotification(
  * doit mener au résultat — pas seulement réveiller la fenêtre là où elle était.
  */
 export function focusMainWindow(page?: 'home' | 'modes' | 'models'): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return
-
-  if (mainWindow.isMinimized()) mainWindow.restore()
-  mainWindow.show()
-  mainWindow.focus()
-
-  if (page && !mainWindow.webContents.isDestroyed()) {
-    mainWindow.webContents.send(IPC_EVENTS.OPEN_PAGE, page)
-  }
+  const window = openMainWindow()
+  if (page) sendWhenLoaded(window, IPC_EVENTS.OPEN_PAGE, page)
 }

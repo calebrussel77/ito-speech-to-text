@@ -43,16 +43,27 @@ export default defineConfig({
         '@/resources': resolve(__dirname, 'resources'),
       },
     },
-    plugins: [externalizeDepsPlugin()],
+    // Une fenêtre isolée (`sandbox: true`) ne peut pas charger de module : le
+    // préchargement embarque donc ses dépendances. En échange, elle ne démarre
+    // plus un environnement Node.js complet à chaque ouverture.
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: ['@electron-toolkit/preload', 'electron-log'],
+      }),
+    ],
   },
 
   renderer: {
     root: './app',
     build: {
       sourcemap: true,
+      // electron-vite ne minifie rien par défaut : chaque fenêtre lisait et
+      // gardait en mémoire deux fois plus de code que nécessaire.
+      minify: 'esbuild',
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'app/index.html'),
+          pill: resolve(__dirname, 'app/pill.html'),
         },
       },
     },

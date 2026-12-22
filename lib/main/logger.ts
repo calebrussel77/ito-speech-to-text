@@ -5,7 +5,12 @@ import store, { getCurrentUserId } from './store'
 import { STORE_KEYS } from '../constants/store-keys'
 import { interactionManager } from './interactions/InteractionManager'
 
-const LOG_QUEUE_KEY = 'log_queue:events'
+// Clé d'une ancienne file persistée, réécrite en entier à chaque ligne de log
+// et jamais relue au démarrage : le fichier de log local fait déjà foi.
+const LEGACY_LOG_QUEUE_KEY = 'log_queue:events'
+
+const FLUSH_DELAY_MS = 2_000
+const MAX_FLUSH_DELAY_MS = 10 * 60 * 1000
 
 export function initializeLogging() {
   // Overriding console methods with electron-log
@@ -44,15 +49,12 @@ export function initializeLogging() {
     loggedAtIso: string
   }
 
-  const MAX_QUEUE = 5000
-  const initialEvents =
-    (store.get(LOG_QUEUE_KEY) as LogEvent[] | undefined) ?? []
-  const queue: LogEvent[] = [...initialEvents]
+  const MAX_QUEUE = 1000
+  const queue: LogEvent[] = []
+  store.delete(LEGACY_LOG_QUEUE_KEY)
 
-  const persistQueue = () => {
-    store.set(LOG_QUEUE_KEY, queue)
-  }
   let isSending = false
+  let flushDelay = FLUSH_DELAY_MS
   let flushTimer: ReturnType<typeof setTimeout> | null = null
 
   const flush = async () => {
@@ -80,10 +82,14 @@ export function initializeLogging() {
       if (res.ok || res.status === 204) {
         // Remove sent items only on success
         queue.splice(0, take)
-        persistQueue()
+        flushDelay = FLUSH_DELAY_MS
+        return
       }
+      flushDelay = Math.min(flushDelay * 2, MAX_FLUSH_DELAY_MS)
     } catch {
-      // Keep items in queue on failure; they remain persisted
+      // Un serveur absent (mode self-hosted) le reste souvent : on espace les
+      // tentatives au lieu de le rappeler toutes les deux secondes.
+      flushDelay = Math.min(flushDelay * 2, MAX_FLUSH_DELAY_MS)
     } finally {
       isSending = false
     }
@@ -98,7 +104,7 @@ export function initializeLogging() {
         // If more remain, schedule another cycle
         scheduleFlush()
       }
-    }, 2000)
+    }, flushDelay)
   }
 
   const toEvent = (
@@ -129,6 +135,12 @@ export function initializeLogging() {
     return event
   }
 
+  const enqueue = (event: LogEvent) => {
+    queue.push(event)
+    if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
+    scheduleFlush()
+  }
+
   // Wrap core log methods to enqueue events
   const originalInfo = console.info
   const originalWarn = console.warn
@@ -137,10 +149,7 @@ export function initializeLogging() {
 
   console.log = (...args: any[]) => {
     try {
-      queue.push(toEvent('log', String(args[0] ?? ''), { args }))
-      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
-      persistQueue()
-      scheduleFlush()
+      enqueue(toEvent('log', String(args[0] ?? ''), { args }))
     } catch (err) {
       originalError('Failed to enqueue log event (log):', err)
     }
@@ -148,10 +157,7 @@ export function initializeLogging() {
   }
   console.info = (...args: any[]) => {
     try {
-      queue.push(toEvent('info', String(args[0] ?? ''), { args }))
-      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
-      persistQueue()
-      scheduleFlush()
+      enqueue(toEvent('info', String(args[0] ?? ''), { args }))
     } catch (err) {
       originalError('Failed to enqueue log event (info):', err)
     }
@@ -159,10 +165,7 @@ export function initializeLogging() {
   }
   console.warn = (...args: any[]) => {
     try {
-      queue.push(toEvent('warn', String(args[0] ?? ''), { args }))
-      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
-      persistQueue()
-      scheduleFlush()
+      enqueue(toEvent('warn', String(args[0] ?? ''), { args }))
     } catch (err) {
       originalError('Failed to enqueue log event (warn):', err)
     }
@@ -170,10 +173,7 @@ export function initializeLogging() {
   }
   console.error = (...args: any[]) => {
     try {
-      queue.push(toEvent('error', String(args[0] ?? ''), { args }))
-      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
-      persistQueue()
-      scheduleFlush()
+      enqueue(toEvent('error', String(args[0] ?? ''), { args }))
     } catch (err) {
       originalError('Failed to enqueue log event (error):', err)
     }
@@ -198,10 +198,7 @@ export function initializeLogging() {
     ;(log as any)[method] = (...args: any[]) => {
       try {
         const mapped = levelMap[method] || 'info'
-        queue.push(toEvent(mapped as any, String(args[0] ?? ''), { args }))
-        if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE)
-        persistQueue()
-        scheduleFlush()
+        enqueue(toEvent(mapped as any, String(args[0] ?? ''), { args }))
       } catch (err) {
         originalError(`Failed to enqueue electron-log event (${method}):`, err)
       }
@@ -209,13 +206,8 @@ export function initializeLogging() {
     }
   })
 
-  // Best-effort flush when the app is quitting; durability is ensured by persistence
+  // Best-effort flush when the app is quitting
   app.on('before-quit', () => {
     void flush()
   })
-
-  // If there are persisted events on startup, schedule an initial flush
-  if (queue.length > 0) {
-    scheduleFlush()
-  }
 }

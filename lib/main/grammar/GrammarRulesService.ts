@@ -1,10 +1,28 @@
-import nlp from 'compromise'
+import { createRequire } from 'module'
+import type Compromise from 'compromise'
+
+const requireModule = createRequire(import.meta.url)
+let nlp: typeof Compromise | null = null
+
+/**
+ * Le dictionnaire de `compromise` occupe près de 30 Mo. Il n'est chargé que si
+ * une dictée a un contexte à examiner, pas au démarrage de l'application.
+ */
+function loadNlp(): typeof Compromise {
+  if (!nlp) {
+    const loaded = requireModule('compromise')
+    nlp = (loaded.default ?? loaded) as typeof Compromise
+  }
+  return nlp
+}
 
 export class GrammarRulesService {
   private cursorContext: string = ''
 
   public constructor(context: string) {
     this.cursorContext = context
+    // Dès le début de la dictée : le texte final n'aura pas à l'attendre.
+    if (context) loadNlp()
   }
 
   /**
@@ -103,7 +121,7 @@ export class GrammarRulesService {
   private isProperNoun(word: string): boolean {
     if (!word || word.trim().length === 0) return false
 
-    const doc = nlp(word.trim())
+    const doc = loadNlp()(word.trim())
     return (
       doc.has('#ProperNoun') ||
       doc.has('#Person') ||

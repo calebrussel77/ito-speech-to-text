@@ -12,6 +12,13 @@ export type BillingState = {
   hasCompletedTrial: boolean
 }
 
+/** L'état relu du cache porte aussi `fetchedAt` : seuls ces champs comptent. */
+const isSameBilling = (previous: BillingState | null, next: BillingState) =>
+  previous !== null &&
+  (Object.keys(next) as (keyof BillingState)[]).every(
+    key => JSON.stringify(previous[key]) === JSON.stringify(next[key]),
+  )
+
 export function useBillingState() {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
@@ -52,9 +59,10 @@ export function useBillingState() {
     }
   }, [])
 
-  const refresh = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
+  // Les relectures de fond ne passent pas par l'état « chargement » et ne
+  // remplacent l'état que s'il a changé : sinon chacune redessinait toute la
+  // page pour réafficher la même chose.
+  const load = useCallback(async () => {
     try {
       const res = await window.api.billing.status()
       if (!res?.success) {
@@ -80,15 +88,21 @@ export function useBillingState() {
           isTrialActive: !!trial.isTrialActive,
           hasCompletedTrial: !!trial.hasCompletedTrial,
         }
-        setState(next)
+        setError(null)
+        setState(previous => (isSameBilling(previous, next) ? previous : next))
         cacheState(next)
       }
     } catch (e: any) {
       setError(e?.message || 'Failed to load billing status')
-    } finally {
-      setIsLoading(false)
     }
   }, [cacheState])
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true)
+    setError(null)
+    await load()
+    setIsLoading(false)
+  }, [load])
 
   useEffect(() => {
     refresh()
@@ -98,18 +112,19 @@ export function useBillingState() {
   useEffect(() => {
     const interval = setInterval(
       () => {
-        refresh()
+        // Personne ne regarde une fenêtre cachée : le retour du focus relira.
+        if (document.visibilityState !== 'hidden') void load()
       },
       2 * 60 * 1000,
     ) // Refresh every 2 minutes
 
     return () => clearInterval(interval)
-  }, [refresh])
+  }, [load])
 
   // Refresh billing state when window regains focus
   useEffect(() => {
     const handleFocus = () => {
-      refresh()
+      void load()
     }
 
     window.addEventListener('focus', handleFocus)
@@ -117,7 +132,7 @@ export function useBillingState() {
     return () => {
       window.removeEventListener('focus', handleFocus)
     }
-  }, [refresh])
+  }, [load])
 
   const completeTrial = useCallback(async () => {
     setIsLoading(true)

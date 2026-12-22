@@ -1,7 +1,7 @@
 /*
  * Feuille minimale de la fenêtre de la pill.
  *
- * La pill ne charge délibérément pas `app.css` (cf. renderer.tsx) : elle est
+ * La pill ne charge délibérément pas `app.css` (cf. pill.tsx) : elle est
  * transparente et sans chrome, les styles globaux de `body` la casseraient.
  * Mais elle a quand même besoin de la police, sinon ses libellés retombent sur
  * la police système pendant que le reste de l'app est en Geist.

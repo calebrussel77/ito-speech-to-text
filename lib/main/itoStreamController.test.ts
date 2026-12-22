@@ -454,6 +454,8 @@ const mockGetCurrentUserId = mock(() => 'self-hosted')
 mock.module('./app', () => ({
   getPillWindow: () => null,
   mainWindow: null,
+  openMainWindow: () => null,
+  sendWhenLoaded: () => {},
   setPillBusy: () => {},
 }))
 

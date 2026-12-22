@@ -25,6 +25,7 @@ class AudioRecorderService extends EventEmitter {
     reject: (reason?: any) => void
   } | null = null
   #pendingDrainComplete = false
+  #systemMuted = false
 
   constructor() {
     super()
@@ -77,7 +78,14 @@ class AudioRecorderService extends EventEmitter {
   public terminate(): void {
     if (this.#audioRecorderProcess) {
       console.log('[AudioService] Stopping audio recorder process.')
-      this.#audioRecorderProcess.kill()
+      if (this.#systemMuted) {
+        // Closing stdin lets the recorder restore the sound before it exits;
+        // killing it here would leave the machine muted.
+        this.#audioRecorderProcess.stdin.end()
+      } else {
+        this.#audioRecorderProcess.kill()
+      }
+      this.#systemMuted = false
       this.#audioRecorderProcess = null
       this.emit('stopped')
     }
@@ -121,6 +129,17 @@ class AudioRecorderService extends EventEmitter {
   public stopRecording(): void {
     this.#sendCommand({ command: 'stop' })
     console.log('[AudioService] Recording stopped')
+  }
+
+  /**
+   * Mutes or restores the machine's output (Windows only on the native side).
+   * The recorder remembers whether the user had already muted it.
+   */
+  public setSystemMuted(muted: boolean): boolean {
+    if (!this.#audioRecorderProcess) return false
+    this.#systemMuted = muted
+    this.#sendCommand({ command: muted ? 'mute-system' : 'unmute-system' })
+    return true
   }
 
   /**

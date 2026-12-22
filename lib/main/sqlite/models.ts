@@ -13,6 +13,22 @@ export interface Interaction {
   deleted_at: string | null
 }
 
+export type HistoryFilter = 'all' | 'dictation' | 'file'
+
+export interface HistoryPageRequest {
+  limit: number
+  offset: number
+  filter: HistoryFilter
+}
+
+export interface HistoryStats {
+  /** Lignes d'historique, tous filtres confondus. */
+  total: number
+  streakDays: number
+  totalWords: number
+  averageWPM: number
+}
+
 export interface Note {
   id: string
   user_id: string

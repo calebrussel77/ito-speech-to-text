@@ -3,7 +3,6 @@ export const IPC_EVENTS = {
   RECORDING_STATE_UPDATE: 'recording-state-update',
   PROCESSING_STATE_UPDATE: 'processing-state-update',
   VOLUME_UPDATE: 'volume-update',
-  FORCE_DEVICE_LIST_RELOAD: 'force-device-list-reload',
   SETTINGS_UPDATE: 'settings-update',
   INTERACTION_SOUND_PLAY: 'interaction-sound-play',
   ONBOARDING_UPDATE: 'onboarding-update',

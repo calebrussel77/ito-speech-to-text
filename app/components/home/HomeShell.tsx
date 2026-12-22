@@ -174,7 +174,10 @@ export default function HomeShell({
 
       {/* Panneau de contenu — bordé et détaché du fond, comme la référence. */}
       <main className="mr-1.5 mb-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-[var(--surface)]">
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div
+          data-scroll-root
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        >
           {children}
         </div>
       </main>

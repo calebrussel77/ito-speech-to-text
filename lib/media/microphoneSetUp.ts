@@ -19,9 +19,25 @@ export const initializeMicrophoneSelection = async () => {
       currentSettings?.microphoneDeviceId &&
       currentSettings.microphoneDeviceId !== 'default'
     ) {
-      console.log(
-        `[initializeMicrophoneSelection] User has selected "${currentSettings.microphoneDeviceId}". Keeping their choice.`,
+      const connected = await audioRecorderService.getDeviceList()
+      // Une liste vide est une énumération ratée, pas un micro débranché.
+      if (
+        connected.length === 0 ||
+        connected.includes(currentSettings.microphoneDeviceId)
+      ) {
+        console.log(
+          `[initializeMicrophoneSelection] User has selected "${currentSettings.microphoneDeviceId}". Keeping their choice.`,
+        )
+        return
+      }
+      console.warn(
+        `[initializeMicrophoneSelection] "${currentSettings.microphoneDeviceId}" is not connected. Falling back to "Auto-detect".`,
       )
+      mainStore.set(STORE_KEYS.SETTINGS, {
+        ...currentSettings,
+        microphoneDeviceId: 'default',
+        microphoneName: 'Auto-detect',
+      })
       return
     }
 

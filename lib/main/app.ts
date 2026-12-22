@@ -4,6 +4,7 @@ import appIcon from '@/resources/build/icon.png?asset'
 import { pathToFileURL } from 'url'
 import store, { SettingsStore } from './store'
 import { STORE_KEYS } from '../constants/store-keys'
+import { isWorking } from './appNap'
 
 let isQuitting = false
 
@@ -22,6 +23,94 @@ export function getPillWindow(): BrowserWindow | null {
 
 type CreateAppWindowOptions = {
   showOnReady?: boolean
+}
+
+/**
+ * Délai entre la fermeture de la fenêtre principale et la libération de son
+ * renderer. Une fenêtre seulement cachée garde toute l'interface en mémoire et
+ * continue d'exécuter ses minuteries ; la détruire rend tout au système. Le
+ * délai rend instantanée la réouverture de quelqu'un qui va et vient, et laisse
+ * partir les écritures différées de l'éditeur de modes.
+ */
+const CLOSED_WINDOW_RELEASE_MS = 5 * 60_000
+let releaseTimer: NodeJS.Timeout | null = null
+
+function cancelMainWindowRelease() {
+  if (releaseTimer) clearTimeout(releaseTimer)
+  releaseTimer = null
+}
+
+function scheduleMainWindowRelease() {
+  cancelMainWindowRelease()
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null
+    void releaseMainWindow()
+  }, CLOSED_WINDOW_RELEASE_MS)
+}
+
+async function releaseMainWindow() {
+  const window = mainWindow
+  if (!window || window.isDestroyed() || window.isVisible()) return
+  if (await holdsUnfinishedWork(window)) return scheduleMainWindowRelease()
+  // La question a pris un instant : la fenêtre a pu être rouverte entre-temps.
+  if (window.isDestroyed() || window.isVisible()) return
+  window.destroy()
+  restoreShortcuts()
+}
+
+/** Ce qui n'existe que dans la page, et qu'on perdrait en la libérant. */
+async function holdsUnfinishedWork(window: BrowserWindow): Promise<boolean> {
+  if (isWorking()) return true
+  if (!store.get(STORE_KEYS.ONBOARDING)?.onboardingCompleted) return true
+  // Une page qui ne répond pas ne tient plus rien.
+  return window.webContents
+    .executeJavaScript('window.hasUnsavedDraft?.() ?? false')
+    .catch(() => false)
+}
+
+/**
+ * Les raccourcis sont suspendus pendant qu'on en édite un, et c'est la page
+ * qui les rétablit. Quand elle disparaît, ou quand l'app démarre sans fenêtre,
+ * le processus principal doit le faire : sinon la dictée resterait muette.
+ */
+export function restoreShortcuts() {
+  const onboarding = store.get(STORE_KEYS.ONBOARDING)
+  if (!onboarding?.onboardingCompleted) return
+  if (store.get(STORE_KEYS.SETTINGS)?.isShortcutGloballyEnabled) return
+  store.set(`${STORE_KEYS.SETTINGS}.isShortcutGloballyEnabled`, true)
+}
+
+const mainWindowListeners: Array<(window: BrowserWindow) => void> = []
+
+/** Appelé à chaque création : la fenêtre principale renaît à la réouverture. */
+export function onMainWindowCreated(listener: (window: BrowserWindow) => void) {
+  mainWindowListeners.push(listener)
+}
+
+/** Montre la fenêtre principale, en la recréant si elle a été libérée. */
+export function openMainWindow(): BrowserWindow {
+  if (!mainWindow || mainWindow.isDestroyed()) return createAppWindow()
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  return mainWindow
+}
+
+/** Envoie un message à la fenêtre principale, une fois sa page chargée. */
+export function sendWhenLoaded(
+  window: BrowserWindow,
+  channel: string,
+  ...args: unknown[]
+) {
+  const send = () => {
+    if (!window.isDestroyed()) window.webContents.send(channel, ...args)
+  }
+  // Une fenêtre tout juste créée n'a pas encore de page à qui parler.
+  if (window.webContents.isLoadingMainFrame()) {
+    window.webContents.once('did-finish-load', send)
+  } else {
+    send()
+  }
 }
 
 export function createAppWindow(
@@ -50,10 +139,13 @@ export function createAppWindow(
     resizable: false,
     webPreferences: {
       preload: join(__dirname, '../preload/preload.js'),
-      sandbox: false,
+      sandbox: true,
       webSecurity: true,
+      spellcheck: false,
     },
   })
+  mainWindow.on('show', cancelMainWindowRelease)
+  mainWindowListeners.forEach(listener => listener(mainWindow!))
 
   mainWindow.on('ready-to-show', () => {
     if (
@@ -99,6 +191,7 @@ export function createAppWindow(
       if (runInBackground) {
         event.preventDefault()
         mainWindow?.hide()
+        scheduleMainWindowRelease()
       }
     }
   })
@@ -151,10 +244,11 @@ export function createPillWindow(): void {
     acceptFirstMouse: true,
     webPreferences: {
       preload: join(__dirname, '../preload/preload.js'),
-      sandbox: false,
+      sandbox: true,
       // La pill joue le son de fin de dictée : un rendu ralenti le
       // retarderait de plusieurs secondes.
       backgroundThrottling: false,
+      spellcheck: false,
     },
     hiddenInMissionControl: true,
   })
@@ -173,13 +267,11 @@ export function createPillWindow(): void {
     })
   }
 
-  // Use a URL hash to tell our React app to load the pill component.
-  const pillUrl =
-    !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}/#/pill`
-      : `${pathToFileURL(join(__dirname, '../renderer/index.html'))}#/pill`
-
-  win.loadURL(pillUrl)
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+    win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/pill.html`)
+  } else {
+    win.loadFile(join(__dirname, '../renderer/pill.html'))
+  }
 
   // Uncomment the next line to open the DevTools for debugging the pill window.
   // This is useful during development to inspect the pill's UI and behavior.
@@ -206,17 +298,28 @@ export function recreatePillWindow(): void {
 }
 
 export function startPillPositioner() {
-  // Listen for display changes to handle dock visibility changes
-  screen.on('display-metrics-changed', () => {
-    updatePillPosition()
-  })
-
-  // Initial position on start
-  updatePillPosition()
-
   // Throttle updates (Windows needs less frequent updates to avoid jitter)
   const intervalMs = process.platform === 'win32' ? 750 : 250
-  setInterval(updatePillPosition, intervalMs)
+  let follower: NodeJS.Timeout | null = null
+
+  // Suivre le curseur ne sert qu'à changer d'écran : sur un seul, la position
+  // ne dépend que de l'écran lui-même, et ses changements s'annoncent.
+  const refresh = () => {
+    updatePillPosition()
+    const severalDisplays = screen.getAllDisplays().length > 1
+    if (severalDisplays && !follower) {
+      follower = setInterval(updatePillPosition, intervalMs)
+    } else if (!severalDisplays && follower) {
+      clearInterval(follower)
+      follower = null
+    }
+  }
+
+  // Also covers dock visibility changes, which alter the work area.
+  screen.on('display-metrics-changed', refresh)
+  screen.on('display-added', refresh)
+  screen.on('display-removed', refresh)
+  refresh()
 }
 
 let pillBusy = false

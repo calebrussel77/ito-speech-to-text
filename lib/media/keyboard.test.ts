@@ -106,6 +106,8 @@ mock.module('./native-interface', () => ({
 
 // Create a consistent window mock that will be reused
 const mockWindow = {
+  isVisible: () => true,
+  isFocusable: () => true,
   webContents: {
     send: mock(),
     isDestroyed: mock(() => false),
@@ -349,12 +351,16 @@ describe('Keyboard Module', () => {
 
       // Create multiple windows
       const window1 = {
+        isVisible: () => true,
+        isFocusable: () => true,
         webContents: {
           send: mock(),
           isDestroyed: mock(() => false),
         },
       }
       const window2 = {
+        isVisible: () => true,
+        isFocusable: () => true,
         webContents: {
           send: mock(),
           isDestroyed: mock(() => false),
@@ -391,12 +397,16 @@ describe('Keyboard Module', () => {
 
       // Create windows with one destroyed
       const window1 = {
+        isVisible: () => true,
+        isFocusable: () => true,
         webContents: {
           send: mock(),
           isDestroyed: mock(() => false),
         },
       }
       const destroyedWindow = {
+        isVisible: () => true,
+        isFocusable: () => true,
         webContents: {
           send: mock(),
           isDestroyed: mock(() => true),
@@ -426,6 +436,34 @@ describe('Keyboard Module', () => {
         keyEvent,
       )
       expect(destroyedWindow.webContents.send).not.toHaveBeenCalled()
+    })
+
+    test('should not wake the pill nor a hidden window on every keystroke', async () => {
+      const { startKeyListener } = await import('./keyboard')
+      const makeWindow = (visible: boolean, focusable: boolean) => ({
+        isVisible: () => visible,
+        isFocusable: () => focusable,
+        webContents: { send: mock(), isDestroyed: mock(() => false) },
+      })
+      const pill = makeWindow(true, false)
+      const hidden = makeWindow(false, true)
+      mockBrowserWindow.getAllWindows.mockReturnValue([pill, hidden])
+
+      startKeyListener()
+      mockChildProcess.stdout.emit(
+        'data',
+        Buffer.from(
+          JSON.stringify({
+            type: 'keydown',
+            key: 'KeyA',
+            timestamp: '2024-01-01T00:00:00.000Z',
+            raw_code: 65,
+          }) + '\n',
+        ),
+      )
+
+      expect(pill.webContents.send).not.toHaveBeenCalled()
+      expect(hidden.webContents.send).not.toHaveBeenCalled()
     })
   })
 
@@ -678,6 +716,8 @@ describe('Keyboard Module', () => {
     test('should ignore fast fn key events', async () => {
       // Create fresh mock objects for this test to avoid isolation issues
       const freshMockWindow = {
+        isVisible: () => true,
+        isFocusable: () => true,
         webContents: {
           send: mock(),
           isDestroyed: mock(() => false),

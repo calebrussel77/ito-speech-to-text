@@ -214,6 +214,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-winres",
+ "windows 0.54.0",
 ]
 
 [[package]]

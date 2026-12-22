@@ -6,8 +6,8 @@ import {
 } from '../../store/useOnboardingStore'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
 import { X, StopSquare } from '@mynaui/icons-react'
-import { AudioBars } from './contents/AudioBars'
 import { BAR_COUNT, BAR_WIDTH, BAR_GAP } from './contents/AudioBarsBase'
+import { LiveAudioBars } from './contents/LiveAudioBars'
 import { PreviewAudioBars } from './contents/PreviewAudioBars'
 import { ProcessingBars } from './contents/ProcessingBars'
 import { useAudioStore } from '@/app/store/useAudioStore'
@@ -23,14 +23,16 @@ import type {
   ProcessingStatePayload,
   ActiveModePayload,
 } from '@/lib/types/ipc'
-import { playInteractionSoundPayload } from '@/app/utils/interactionSoundPlayer'
+import {
+  playInteractionSoundPayload,
+  prepareInteractionSound,
+} from '@/app/utils/interactionSoundPlayer'
 
 /**
  * Palette de la pill.
  *
- * ATTENTION — la fenêtre de la pill ne charge PAS `app.css` (cf. renderer.tsx :
- * l'import est sauté pour la route `#/pill`, pour ne pas hériter des styles de
- * `body`). Les variables CSS de globals.css n'y existent donc pas, et ces
+ * ATTENTION — la fenêtre de la pill ne charge PAS `app.css` (cf. pill.tsx, son
+ * entrée, pour ne pas hériter des styles de `body`). Les variables CSS de globals.css n'y existent donc pas, et ces
  * valeurs doivent être écrites en dur. Elles sont les équivalents sRGB exacts
  * des tokens ; globals.css reste la source de vérité, ceci en est le miroir.
  */
@@ -67,7 +69,7 @@ const THEME = {
   },
 }
 
-// Les @font-face viennent de styles/pill.css, chargé par renderer.tsx.
+// Les @font-face viennent de styles/pill.css, chargé par pill.tsx.
 const globalStyles = `
   html, body, #app {
     height: 100%;
@@ -95,8 +97,6 @@ const globalStyles = `
     }
   }
 `
-
-const BAR_UPDATE_INTERVAL = 64
 
 /**
  * Les barres sont blanches, quel que soit le mode : le blanc est la seule
@@ -172,7 +172,7 @@ const ModeDot = ({ color }: { color: string }) => (
  * L'icône du mode.
  *
  * Dimensionnée et colorée par props, jamais par classes : la fenêtre de la pill
- * ne charge pas `app.css` (cf. renderer.tsx), une classe utilitaire n'y définit
+ * ne charge pas `app.css` (cf. pill.tsx), une classe utilitaire n'y définit
  * rien — c'est exactement ce qui rendait l'ancien libellé noir et surdimensionné.
  * `display: block` supprime l'espace de ligne de base que le SVG traînerait,
  * qui décalait l'icône d'un pixel vers le bas par rapport aux barres.
@@ -240,9 +240,6 @@ const Pill = () => {
   const [onboardingCompleted, setOnboardingCompleted] = useState(
     initialOnboardingCompleted,
   )
-  // Fixed size array of volume values to be used for the audio bars, size is 21
-  const [volumeHistory, setVolumeHistory] = useState<number[]>([])
-  const [lastVolumeUpdate, setLastVolumeUpdate] = useState(0)
   // Largeur naturelle du contenu, mesurée. La pill se dimensionne dessus au
   // lieu de tenir sur des largeurs écrites à la main, qui ne pouvaient pas
   // anticiper la longueur d'un nom de mode.
@@ -263,8 +260,6 @@ const Pill = () => {
     if (!modesLoaded) void loadModes()
   }, [modesLoaded, loadModes])
 
-  // À part du grand effet plus bas : celui-ci se réabonne à chaque variation
-  // de volume, et son nettoyage aurait éteint l'aperçu en pleine dictée.
   useEffect(() => {
     const unsubActiveMode = window.api.on(
       IPC_EVENTS.ACTIVE_MODE_UPDATE,
@@ -347,8 +342,6 @@ const Pill = () => {
         if (!state.isRecording) {
           setIsManualRecording(false)
           isManualRecordingRef.current = false
-          // Only clear volume history when recording stops
-          setVolumeHistory([])
         }
       },
     )
@@ -358,23 +351,11 @@ const Pill = () => {
       'processing-state-update',
       (state: ProcessingStatePayload) => {
         setIsProcessing(state.isProcessing)
+        if (state.isProcessing) {
+          prepareInteractionSound(useSettingsStore.getState().interactionSounds)
+        }
       },
     )
-
-    // Listen for volume updates from the main process
-    const unsubVolume = window.api.on('volume-update', (vol: number) => {
-      // throttle the volume updates to 80ms
-      const now = Date.now()
-      if (now - lastVolumeUpdate < BAR_UPDATE_INTERVAL) {
-        return
-      }
-      const newVolumeHistory = [...volumeHistory, vol]
-      if (newVolumeHistory.length > 42) {
-        newVolumeHistory.shift()
-      }
-      setVolumeHistory(newVolumeHistory)
-      setLastVolumeUpdate(now)
-    })
 
     // Listen for settings updates from the main process
     const unsubSettings = window.api.on('settings-update', (settings: any) => {
@@ -421,13 +402,12 @@ const Pill = () => {
     return () => {
       unsubRecording()
       unsubProcessing()
-      unsubVolume()
       unsubSettings()
       unsubOnboarding()
       unsubUserAuth()
       unsubInteractionSound()
     }
-  }, [volumeHistory, lastVolumeUpdate])
+  }, [])
 
   // Compact dimensions — small and subtle, Wispr Flow style
   const idleWidth = 28
@@ -684,7 +664,7 @@ const Pill = () => {
             </TooltipContent>
           </Tooltip>
 
-          <AudioBars volumeHistory={volumeHistory} barColor={AUDIO_BAR_COLOR} />
+          <LiveAudioBars barColor={AUDIO_BAR_COLOR} />
 
           {modeGlyph && <ModeGlyph icon={modeGlyph} />}
 
@@ -738,7 +718,7 @@ const Pill = () => {
       return (
         <>
           {modeDotColor && <ModeDot color={modeDotColor} />}
-          <AudioBars volumeHistory={volumeHistory} barColor={AUDIO_BAR_COLOR} />
+          <LiveAudioBars barColor={AUDIO_BAR_COLOR} />
           {modeGlyph && <ModeGlyph icon={modeGlyph} />}
         </>
       )
@@ -801,51 +781,27 @@ const Pill = () => {
   return (
     <>
       <style>{globalStyles}</style>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <div
-            style={pillStyle}
-            onClick={handleClick}
-            onMouseEnter={handleMouseEnter}
-            onMouseLeave={handleMouseLeave}
-          >
-            {/* Le contenu garde sa largeur naturelle (`max-content`, jamais
-                comprimé) : c'est lui qu'on mesure, et la pill qui s'y adapte. */}
-            <div
-              ref={contentRef}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: `${PILL_GAP}px`,
-                width: 'max-content',
-                flexShrink: 0,
-              }}
-            >
-              {renderContent()}
-            </div>
-          </div>
-        </TooltipTrigger>
-        {/* {isHovered && !anyRecording && (
-          <TooltipContent
-            side="top"
-            style={{
-              backgroundColor: THEME.background.primary,
-              color: THEME.accent.foreground,
-              padding: '8px 12px',
-              fontSize: '13px',
-              marginBottom: '8px',
-              borderRadius: '8px',
-              border: `1px solid ${THEME.border.subtle}`,
-              boxShadow: THEME.glow.hover,
-              backdropFilter: 'blur(12px)',
-              WebkitBackdropFilter: 'blur(12px)',
-            }}
-            className="border-none"
-          >
-            Click and start speaking
-          </TooltipContent>
-        )} */}
-      </Tooltip>
+      <div
+        style={pillStyle}
+        onClick={handleClick}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        {/* Le contenu garde sa largeur naturelle (`max-content`, jamais
+            comprimé) : c'est lui qu'on mesure, et la pill qui s'y adapte. */}
+        <div
+          ref={contentRef}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: `${PILL_GAP}px`,
+            width: 'max-content',
+            flexShrink: 0,
+          }}
+        >
+          {renderContent()}
+        </div>
+      </div>
     </>
   )
 }

@@ -1,11 +1,14 @@
 import './env'
+import { onSecondInstance } from './singleInstance'
 import { app, protocol } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import {
   createAppWindow,
   createPillWindow,
-  mainWindow,
+  onMainWindowCreated,
+  openMainWindow,
   registerResourcesProtocol,
+  restoreShortcuts,
   startPillPositioner,
   setIsQuitting,
 } from './app'
@@ -13,7 +16,11 @@ import { initializeLogging } from './logger'
 import { registerIPC } from '../window/ipcEvents'
 import { registerDevIPC } from '../window/ipcDev'
 import { initializeDatabase } from './sqlite/db'
-import { setupProtocolHandling, processStartupProtocolUrl } from '../protocol'
+import {
+  handleSecondInstance,
+  processStartupProtocolUrl,
+  setupProtocolHandling,
+} from '../protocol'
 import { startKeyListener } from '../media/keyboard'
 // Import the grpcClient singleton
 import { grpcClient } from '../clients/grpcClient'
@@ -168,20 +175,24 @@ app.whenReady().then(async () => {
   }
 
   // Create windows
+  // The gRPC client reports expired sessions to the main window.
+  onMainWindowCreated(window => grpcClient.setMainWindow(window))
+
+  // Launched with the session, a configured Ito only needs its pill: the main
+  // window is created the first time someone opens it.
   const autoLaunchedAtLogin = wasAutoLaunchedAtLogin()
-  createAppWindow({ showOnReady: !autoLaunchedAtLogin })
+  const onboarded = mainStore.get(STORE_KEYS.ONBOARDING)?.onboardingCompleted
+  if (autoLaunchedAtLogin && onboarded) {
+    restoreShortcuts()
+  } else {
+    createAppWindow({ showOnReady: !autoLaunchedAtLogin })
+  }
   startPillWatchdog()
   createPillWindow()
   startPillPositioner()
 
   // Handle protocol URL if the app was started by a deep link (Windows first instance)
   processStartupProtocolUrl()
-
-  // --- ADDED: Give the gRPC client a reference to the main window ---
-  // This allows it to send transcription results back to the renderer.
-  if (mainWindow) {
-    grpcClient.setMainWindow(mainWindow)
-  }
 
   if (checkAccessibilityPermission(false)) {
     console.log('Accessibility permissions found, starting key listener.')
@@ -218,15 +229,8 @@ app.whenReady().then(async () => {
   // Create system tray after audio recorder is initialized and devices are available
   await createAppTray()
 
-  app.on('activate', function () {
-    if (mainWindow === null) {
-      createAppWindow()
-      // Update the gRPC client with the new main window reference
-      if (mainWindow) {
-        grpcClient.setMainWindow(mainWindow)
-      }
-    }
-  })
+  app.on('activate', () => openMainWindow())
+  onSecondInstance(handleSecondInstance)
 
   // Handle protocol URL if the app was started by a deep link (Windows first instance)
   processStartupProtocolUrl()

@@ -5,12 +5,15 @@ describe('modes schema migrations', () => {
   const ids = MIGRATIONS.map(m => m.id)
 
   test('the modes migrations are appended, never inserted before existing ones', () => {
-    expect(ids.slice(-4)).toEqual([
+    const first = ids.indexOf('20260814190000_add_modes_table')
+    expect(ids.slice(first, first + 4)).toEqual([
       '20260814190000_add_modes_table',
       '20260814190100_add_mode_examples_table',
       '20260815120000_add_color_to_modes',
       '20260815140000_default_voice_model_to_whisper_v3',
     ])
+    // Ce qui a été ajouté depuis vient après, dans l'ordre des dates.
+    expect(ids.slice(first)).toEqual(ids.slice(first).toSorted())
   })
 
   test('migration ids are unique', () => {

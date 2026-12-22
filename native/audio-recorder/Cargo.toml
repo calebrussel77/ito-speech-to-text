@@ -13,6 +13,15 @@ rubato = "0.16.2"
 num-traits = "0.2.19"
 dasp_sample = "0.11.0"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# Same version as cpal's, so nothing new is compiled in.
+windows = { version = "0.54", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+] }
+
 [build-dependencies]
 tauri-winres = "0.3.5"
 

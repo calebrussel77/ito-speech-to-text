@@ -45,12 +45,11 @@ export class TimingCollector {
   private FIRST_EVENT = TimingEventName.INTERACTION_ACTIVE
 
   // Configuration
-  private readonly FLUSH_INTERVAL_MS = 5_000
+  private readonly FLUSH_DELAY_MS = 5_000
   private readonly BATCH_SIZE = 10
   private readonly MAX_QUEUE_SIZE = 100
 
   constructor() {
-    this.scheduleFlush()
     console.log('[TimingCollector] Service initialized')
   }
 
@@ -210,6 +209,8 @@ export class TimingCollector {
     // Check if we should flush
     if (this.completedReports.length >= this.BATCH_SIZE) {
       this.flush()
+    } else {
+      this.scheduleFlush()
     }
   }
 
@@ -258,22 +259,23 @@ export class TimingCollector {
   }
 
   /**
-   * Schedule periodic flushing
+   * Schedule one flush after a dictation. Reports that fail to send wait for
+   * the next dictation instead of being retried on a permanent timer.
    */
   private scheduleFlush() {
-    if (!this.flushTimer) {
-      this.flushTimer = setInterval(() => {
-        this.flush()
-      }, this.FLUSH_INTERVAL_MS)
-    }
+    if (this.flushTimer) return
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null
+      this.flush()
+    }, this.FLUSH_DELAY_MS)
   }
 
   /**
-   * Stop periodic flushing and flush any remaining reports
+   * Cancel the scheduled flush and flush any remaining reports
    */
   async shutdown() {
     if (this.flushTimer) {
-      clearInterval(this.flushTimer)
+      clearTimeout(this.flushTimer)
       this.flushTimer = null
     }
 

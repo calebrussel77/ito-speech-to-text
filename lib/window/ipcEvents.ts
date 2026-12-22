@@ -35,6 +35,12 @@ import {
   InteractionsTable,
   UserMetadataTable,
 } from '../main/sqlite/repo'
+import {
+  getHistoryPage,
+  getHistoryStats,
+} from '../main/sqlite/interactionHistory'
+import { keepAwake } from '../main/appNap'
+import type { HistoryPageRequest } from '../main/sqlite/models'
 import { audioRecorderService } from '../media/audio'
 import { voiceInputService } from '../main/voiceInputService'
 import { itoSessionManager } from '../main/itoSessionManager'
@@ -70,19 +76,6 @@ export function registerIPC() {
   })
   ipcMain.on('electron-store-set', (_event, key, val) => {
     store.set(key, val)
-  })
-
-  ipcMain.on('audio-devices-changed', () => {
-    console.log('[IPC] Audio devices changed, notifying windows.')
-    // Notify all windows to refresh their device lists in the UI.
-    if (
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      !mainWindow.webContents.isDestroyed()
-    ) {
-      mainWindow.webContents.send(IPC_EVENTS.FORCE_DEVICE_LIST_RELOAD)
-    }
-    getPillWindow()?.webContents.send(IPC_EVENTS.FORCE_DEVICE_LIST_RELOAD)
   })
 
   ipcMain.on('install-update', async () => {
@@ -816,10 +809,10 @@ export function registerIPC() {
   })
 
   // Interactions
-  handleIPC('interactions:get-all', () => {
-    const user_id = getCurrentUserId()
-    return InteractionsTable.findAll(user_id)
-  })
+  handleIPC('interactions:get-page', (_e, request: HistoryPageRequest) =>
+    getHistoryPage(request, getCurrentUserId()),
+  )
+  handleIPC('interactions:get-stats', () => getHistoryStats(getCurrentUserId()))
   handleIPC('interactions:get-by-id', async (_e, id) =>
     InteractionsTable.findById(id),
   )
@@ -871,7 +864,11 @@ export function registerIPC() {
     )
 
     const fileName = basename(filePaths[0])
-    const result = await transcribeExistingFile(filePaths[0])
+    const task = `import:${filePaths[0]}:${Date.now()}`
+    keepAwake(task, true)
+    const result = await transcribeExistingFile(filePaths[0]).finally(() =>
+      keepAwake(task, false),
+    )
 
     // Une transcription de fichier peut durer plusieurs minutes : on n'attend
     // pas que l'utilisateur soit resté devant la fenêtre pour lui dire que

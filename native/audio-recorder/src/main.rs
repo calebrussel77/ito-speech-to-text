@@ -11,6 +11,9 @@ use cpal::{Sample, SampleFormat, StreamConfig};
 use dasp_sample::FromSample;
 use rubato::{FftFixedIn, Resampler};
 
+mod system_mute;
+use system_mute::SystemMute;
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "command")]
 enum Command {
@@ -28,6 +31,10 @@ enum Command {
     ListDevices,
     #[serde(rename = "get-device-config")]
     GetDeviceConfig { device_name: Option<String> },
+    #[serde(rename = "mute-system")]
+    MuteSystem,
+    #[serde(rename = "unmute-system")]
+    UnmuteSystem,
 }
 
 /// Where a recording's audio comes from.
@@ -225,6 +232,7 @@ struct CommandProcessor {
     // `AudioSource::Both` only: the loopback stream + its resampling thread,
     // started and torn down in lockstep with `active_stream`.
     active_loopback: Option<LoopbackCapture>,
+    system_mute: SystemMute,
 }
 
 impl CommandProcessor {
@@ -240,6 +248,7 @@ impl CommandProcessor {
             current_device_name: None,
             current_audio_source: AudioSource::default(),
             active_loopback: None,
+            system_mute: SystemMute::default(),
         }
     }
 
@@ -264,6 +273,8 @@ impl CommandProcessor {
                 Command::Prepare { device_name } => self.prepare_stream(device_name),
                 Command::Stop => self.stop_recording(),
                 Command::GetDeviceConfig { device_name } => self.get_device_config(device_name),
+                Command::MuteSystem => self.system_mute.mute(),
+                Command::UnmuteSystem => self.system_mute.unmute(),
             }
         }
     }

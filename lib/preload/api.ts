@@ -1,7 +1,13 @@
 import { IpcRendererEvent, ipcRenderer } from 'electron'
 import { AdvancedSettings } from '../main/store'
 import { DbResult } from '../main/sqlite/repo'
-import { DictionaryItem, UserMetadata } from '../main/sqlite/models'
+import {
+  DictionaryItem,
+  HistoryPageRequest,
+  HistoryStats,
+  Interaction,
+  UserMetadata,
+} from '../main/sqlite/models'
 
 const api = {
   /**
@@ -128,7 +134,10 @@ const api = {
     ): Promise<void> => ipcRenderer.invoke('user-metadata:update', updates),
   },
   interactions: {
-    getAll: () => ipcRenderer.invoke('interactions:get-all'),
+    getPage: (request: HistoryPageRequest): Promise<Interaction[]> =>
+      ipcRenderer.invoke('interactions:get-page', request),
+    getStats: (): Promise<HistoryStats> =>
+      ipcRenderer.invoke('interactions:get-stats'),
     getById: (id: string) => ipcRenderer.invoke('interactions:get-by-id', id),
 
     delete: (id: string) => ipcRenderer.invoke('interactions:delete', id),

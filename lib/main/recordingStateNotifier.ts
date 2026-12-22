@@ -1,4 +1,5 @@
 import { getPillWindow, mainWindow, setPillBusy } from './app'
+import { keepAwake } from './appNap'
 import {
   IPC_EVENTS,
   RecordingStatePayload,
@@ -21,6 +22,7 @@ export class RecordingStateNotifier {
       mode: mode.name,
     })
     setPillBusy(true)
+    keepAwake('recording', true)
     this.sendToWindows(IPC_EVENTS.RECORDING_STATE_UPDATE, {
       isRecording: true,
       modeId: mode.id,
@@ -51,6 +53,7 @@ export class RecordingStateNotifier {
 
   public notifyRecordingStopped() {
     console.log('[RecordingStateNotifier] Notifying recording stopped')
+    keepAwake('recording', false)
     this.sendToWindows(IPC_EVENTS.RECORDING_STATE_UPDATE, {
       isRecording: false,
     })
@@ -58,6 +61,7 @@ export class RecordingStateNotifier {
 
   public notifyProcessingStarted() {
     console.log('[RecordingStateNotifier] Notifying processing started')
+    keepAwake('processing', true)
     this.sendToWindows(IPC_EVENTS.PROCESSING_STATE_UPDATE, {
       isProcessing: true,
     })
@@ -65,6 +69,7 @@ export class RecordingStateNotifier {
 
   public notifyProcessingStopped() {
     console.log('[RecordingStateNotifier] Notifying processing stopped')
+    keepAwake('processing', false)
     setPillBusy(false)
     this.sendToWindows(IPC_EVENTS.PROCESSING_STATE_UPDATE, {
       isProcessing: false,

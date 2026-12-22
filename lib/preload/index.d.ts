@@ -88,7 +88,10 @@ declare global {
         delete: (id: string) => Promise<void>
       }
       interactions: {
-        getAll: () => Promise<any[]>
+        getPage: (
+          request: import('@/lib/main/sqlite/models').HistoryPageRequest,
+        ) => Promise<import('@/lib/main/sqlite/models').Interaction[]>
+        getStats: () => Promise<import('@/lib/main/sqlite/models').HistoryStats>
         getById: (id: string) => Promise<any>
         delete: (id: string) => Promise<void>
         clearAll: () => Promise<void>

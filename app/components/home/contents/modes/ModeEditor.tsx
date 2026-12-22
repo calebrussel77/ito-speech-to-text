@@ -209,6 +209,7 @@ export default function ModeEditor({
         />
         <Icon className="size-4 text-[var(--muted-foreground)]" />
         <Input
+          data-autosaves
           value={mode.name}
           onChange={event => setDebounced('name', { name: event.target.value })}
           className="h-7 max-w-[240px] text-xs"
@@ -282,6 +283,7 @@ export default function ModeEditor({
                 d'une consigne sans rien dire. Le compteur reste, il informe
                 sans interdire. */}
             <Textarea
+              data-autosaves
               value={mode.instructions}
               rows={10}
               placeholder="## Role&#10;You are a text formatting AI…"
@@ -492,6 +494,7 @@ export default function ModeEditor({
             }
           >
             <Textarea
+              data-autosaves
               value={mode.asrPrompt}
               rows={3}
               onChange={event =>

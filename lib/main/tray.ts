@@ -3,7 +3,7 @@ import { join } from 'path'
 import { audioRecorderService } from '../media/audio'
 import store, { SettingsStore } from './store'
 import { STORE_KEYS } from '../constants/store-keys'
-import { createAppWindow, mainWindow } from './app'
+import { openMainWindow } from './app'
 import { voiceInputService } from './voiceInputService'
 
 let tray: Tray | null = null
@@ -81,14 +81,7 @@ async function rebuildTrayMenu(): Promise<void> {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'Open Dashboard',
-      click: () => {
-        if (!mainWindow) {
-          createAppWindow()
-        } else {
-          if (!mainWindow.isVisible()) mainWindow.show()
-          mainWindow.focus()
-        }
-      },
+      click: () => openMainWindow(),
     },
     {
       label: 'Select Microphone',
@@ -125,14 +118,7 @@ export async function createAppTray(): Promise<void> {
 
   // For Windows, manually pop the menu. On macOS, rely on native menu so the icon stays highlighted.
   if (process.platform !== 'darwin') {
-    tray.on('click', () => {
-      if (!mainWindow) {
-        createAppWindow()
-      } else {
-        if (!mainWindow.isVisible()) mainWindow.show()
-        mainWindow.focus()
-      }
-    })
+    tray.on('click', () => openMainWindow())
 
     tray.on('right-click', async () => {
       await rebuildTrayMenu()

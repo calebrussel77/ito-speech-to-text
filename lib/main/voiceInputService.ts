@@ -1,9 +1,5 @@
 import { audioRecorderService } from '../media/audio'
-import {
-  muteSystemAudio,
-  unmuteSystemAudio,
-  warmUpSystemAudioControl,
-} from '../media/systemAudio'
+import { muteSystemAudio, unmuteSystemAudio } from '../media/systemAudio'
 import { getPillWindow, mainWindow } from './app'
 import store from './store'
 import { STORE_KEYS } from '../constants/store-keys'
@@ -141,12 +137,6 @@ export class VoiceInputService {
     })
 
     audioRecorderService.initialize()
-
-    // Pre-spawn the Windows mute helper so the first dictation mutes
-    // instantly instead of paying the PowerShell startup cost.
-    if (store.get(STORE_KEYS.SETTINGS).muteAudioWhenDictating) {
-      warmUpSystemAudioControl()
-    }
   }
 
   /**

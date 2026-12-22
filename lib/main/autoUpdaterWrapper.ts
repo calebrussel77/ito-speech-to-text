@@ -9,6 +9,16 @@ export interface UpdateStatus {
   updateDownloaded: boolean
 }
 
+// Une version sort au mieux toutes les quelques semaines : interroger GitHub
+// toutes les dix minutes réveillait le réseau 144 fois par jour pour rien.
+const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000
+
+function checkForUpdates() {
+  // Hors ligne, la promesse est rejetée en plus de l'événement `error`, qui la
+  // journalise déjà.
+  autoUpdater.checkForUpdates().catch(() => {})
+}
+
 let updateStatus: UpdateStatus = {
   updateAvailable: false,
   updateDownloaded: false,
@@ -53,15 +63,8 @@ export function initializeAutoUpdater() {
       autoUpdater.autoInstallOnAppQuit = false
 
       setupAutoUpdaterEvents()
-      autoUpdater.checkForUpdates()
-
-      // Poll for updates every 10 minutes
-      setInterval(
-        () => {
-          autoUpdater.checkForUpdates()
-        },
-        10 * 60 * 1000,
-      )
+      checkForUpdates()
+      setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL_MS)
     } catch (e) {
       console.error('Failed to check for auto updates:', e)
     }

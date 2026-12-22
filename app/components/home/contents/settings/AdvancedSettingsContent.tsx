@@ -38,6 +38,7 @@ function NumericInput({
 
   return (
     <Input
+      data-autosaves
       className={CONTROL_WIDTH}
       value={isFocused ? editingValue : formatDisplayValue(value)}
       placeholder={placeholder}

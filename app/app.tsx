@@ -1,8 +1,5 @@
-import { HashRouter, Routes, Route } from 'react-router-dom'
 import appIcon from '@/resources/build/icon.png'
 import HomeKit from '@/app/components/home/HomeKit'
-import WelcomeKit from '@/app/components/welcome/WelcomeKit'
-import Pill from '@/app/components/pill/Pill'
 import {
   STEP_NAMES,
   STEP_NAMES_ARRAY,
@@ -11,20 +8,16 @@ import {
 import { useAuth } from '@/app/components/auth/useAuth'
 import { WindowContextProvider } from '@/lib/window'
 import { Auth0Provider } from '@/app/components/auth/Auth0Provider'
-import { useDeviceChangeListener } from './hooks/useDeviceChangeListener'
-import { verifyStoredMicrophone } from './media/microphone'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { IPC_EVENTS, InteractionSoundPlayPayload } from '@/lib/types/ipc'
 import { playInteractionSoundPayload } from './utils/interactionSoundPlayer'
+
+// L'onboarding ne sert qu'une fois : il n'est chargé que s'il s'affiche.
+const WelcomeKit = lazy(() => import('@/app/components/welcome/WelcomeKit'))
 
 const MainApp = () => {
   const { onboardingCompleted, onboardingStep } = useOnboardingStore()
   const { isAuthenticated } = useAuth()
-  useDeviceChangeListener()
-
-  useEffect(() => {
-    verifyStoredMicrophone()
-  }, [])
 
   useEffect(() => {
     const unsubscribeInteractionSound = window.api.on(
@@ -61,39 +54,19 @@ const MainApp = () => {
     'settings.isShortcutGloballyEnabled',
     shouldEnableShortcutGlobally,
   )
-  return <WelcomeKit />
+  return (
+    <Suspense fallback={null}>
+      <WelcomeKit />
+    </Suspense>
+  )
 }
 
 export default function App() {
   return (
     <Auth0Provider>
-      <HashRouter>
-        <Routes>
-          {/* Route for the pill window */}
-          <Route
-            path="/pill"
-            element={
-              <>
-                <Pill />
-              </>
-            }
-          />
-
-          {/* Default route for the main application window */}
-          <Route
-            path="/"
-            element={
-              <>
-                <WindowContextProvider
-                  titlebar={{ title: 'Ito', icon: appIcon }}
-                >
-                  <MainApp />
-                </WindowContextProvider>
-              </>
-            }
-          />
-        </Routes>
-      </HashRouter>
+      <WindowContextProvider titlebar={{ title: 'Ito', icon: appIcon }}>
+        <MainApp />
+      </WindowContextProvider>
     </Auth0Provider>
   )
 }

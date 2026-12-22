@@ -59,7 +59,9 @@ function parseJsonField(value: any): any {
 }
 
 // Helper function to parse interaction JSON fields
-function parseInteractionJsonFields(interaction: Interaction): Interaction {
+export function parseInteractionJsonFields(
+  interaction: Interaction,
+): Interaction {
   interaction.asr_output = parseJsonField(interaction.asr_output)
   interaction.llm_output = parseJsonField(interaction.llm_output)
   return interaction
@@ -119,16 +121,6 @@ export class InteractionsTable {
       [id],
     )
     return row ? parseInteractionJsonFields(row) : undefined
-  }
-
-  static async findAll(user_id?: string): Promise<Interaction[]> {
-    const query = user_id
-      ? 'SELECT * FROM interactions WHERE (user_id = ? OR user_id IS NULL) AND deleted_at IS NULL ORDER BY created_at DESC'
-      : 'SELECT * FROM interactions WHERE deleted_at IS NULL ORDER BY created_at DESC'
-    const params = user_id ? [user_id] : []
-    const rows = await all<Interaction>(query, params)
-
-    return rows.map(parseInteractionJsonFields)
   }
 
   /**

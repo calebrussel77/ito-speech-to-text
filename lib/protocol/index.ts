@@ -1,10 +1,26 @@
-import { app, BrowserWindow } from 'electron'
+import { app } from 'electron'
 import path from 'path'
-import { mainWindow } from '../main/app'
+import { openMainWindow, sendWhenLoaded } from '../main/app'
 import { ITO_ENV } from '../main/env'
 
 // Protocol handling for deep links
 const PROTOCOL = ITO_ENV === 'prod' ? 'ito' : `ito-dev`
+
+/** Opens the main window, hands it a deep link and forces it to the front. */
+function deliverToMainWindow(channel: string, ...args: unknown[]) {
+  const window = openMainWindow()
+  sendWhenLoaded(window, channel, ...args)
+
+  window.setAlwaysOnTop(true)
+  window.setAlwaysOnTop(false)
+
+  // On macOS, use additional methods to force focus
+  if (process.platform === 'darwin') {
+    window.moveTop()
+    app.focus({ steal: true })
+    app.dock?.show()
+  }
+}
 
 // Handle protocol URL
 function handleProtocolUrl(url: string) {
@@ -20,45 +36,7 @@ function handleProtocolUrl(url: string) {
       const state = urlObj.searchParams.get('state')
 
       if (authCode && state) {
-        // Find the main window (not the pill window) and send the auth code
-        if (
-          mainWindow &&
-          !mainWindow.isDestroyed() &&
-          !mainWindow.webContents.isDestroyed()
-        ) {
-          const sendToRenderer = () => {
-            if (
-              mainWindow &&
-              !mainWindow.isDestroyed() &&
-              !mainWindow.webContents.isDestroyed()
-            ) {
-              mainWindow.webContents.send('auth-code-received', authCode, state)
-            }
-          }
-
-          if (mainWindow.webContents.isLoadingMainFrame()) {
-            mainWindow.webContents.once('did-finish-load', () => {
-              sendToRenderer()
-            })
-          } else {
-            sendToRenderer()
-          }
-
-          // Focus and show the window with more aggressive methods
-          mainWindow.show()
-          mainWindow.focus()
-          mainWindow.setAlwaysOnTop(true)
-          mainWindow.setAlwaysOnTop(false)
-
-          // On macOS, use additional methods to force focus
-          if (process.platform === 'darwin') {
-            mainWindow.moveTop()
-            app.focus({ steal: true })
-            app.dock?.show()
-          }
-        } else {
-          console.error('No main window found to send auth code to')
-        }
+        deliverToMainWindow('auth-code-received', authCode, state)
       } else {
         console.warn('No auth code found in protocol URL')
       }
@@ -66,45 +44,11 @@ function handleProtocolUrl(url: string) {
       urlObj.protocol === `${PROTOCOL}:` &&
       urlObj.hostname === 'billing'
     ) {
-      const sendToRenderer = (channel: string, ...args: any[]) => {
-        if (
-          mainWindow &&
-          !mainWindow.isDestroyed() &&
-          !mainWindow.webContents.isDestroyed()
-        ) {
-          const doSend = () => {
-            if (
-              mainWindow &&
-              !mainWindow.isDestroyed() &&
-              !mainWindow.webContents.isDestroyed()
-            ) {
-              mainWindow.webContents.send(channel, ...args)
-            }
-          }
-          if (mainWindow.webContents.isLoadingMainFrame()) {
-            mainWindow.webContents.once('did-finish-load', () => doSend())
-          } else {
-            doSend()
-          }
-
-          // Bring the app to front
-          mainWindow.show()
-          mainWindow.focus()
-          mainWindow.setAlwaysOnTop(true)
-          mainWindow.setAlwaysOnTop(false)
-          if (process.platform === 'darwin') {
-            mainWindow.moveTop()
-            app.focus({ steal: true })
-            app.dock?.show()
-          }
-        }
-      }
-
       if (urlObj.pathname === '/success') {
         const sessionId = urlObj.searchParams.get('session_id') || ''
-        sendToRenderer('billing-session-completed', sessionId)
+        deliverToMainWindow('billing-session-completed', sessionId)
       } else if (urlObj.pathname === '/cancel') {
-        sendToRenderer('billing-session-cancelled')
+        deliverToMainWindow('billing-session-cancelled')
       }
     } else {
       console.warn('Protocol URL does not match expected format')
@@ -143,36 +87,22 @@ export function setupProtocolHandling(): void {
     }
   }
 
-  // Handle protocol on Windows
-  const gotTheLock = app.requestSingleInstanceLock()
-
-  if (!gotTheLock) {
-    app.quit()
-    return
-  }
-
-  app.on('second-instance', (_event, commandLine, _workingDirectory) => {
-    // Someone tried to run a second instance, we should focus our window instead
-    const mainWindow = BrowserWindow.getAllWindows().find(
-      win => !win.isDestroyed(),
-    )
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
-
-    // Handle protocol URL on Windows
-    const url = commandLine.find(arg => arg.startsWith(`${PROTOCOL}://`))
-    if (url) {
-      handleProtocolUrl(url)
-    }
-  })
-
   // Handle protocol on macOS
   app.on('open-url', (event, url) => {
     event.preventDefault()
     handleProtocolUrl(url)
   })
+}
+
+/** Someone launched Ito again: show the window, and open the link if any. */
+export function handleSecondInstance(commandLine: string[]): void {
+  openMainWindow()
+
+  // Handle protocol URL on Windows
+  const url = commandLine.find(arg => arg.startsWith(`${PROTOCOL}://`))
+  if (url) {
+    handleProtocolUrl(url)
+  }
 }
 
 // Export the protocol name for use in other modules if needed

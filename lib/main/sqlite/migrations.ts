@@ -135,4 +135,11 @@ export const MIGRATIONS: Migration[] = [
     up: "UPDATE modes SET voice_model_key = 'whisper-large-v3' WHERE voice_model_key = 'whisper-large-v3-turbo';",
     down: "UPDATE modes SET voice_model_key = 'whisper-large-v3-turbo' WHERE voice_model_key = 'whisper-large-v3';",
   },
+  {
+    // Le tableau de bord lit l'historique page par page, du plus récent au
+    // plus ancien : sans index, chaque page triait toute la table.
+    id: '20261222120000_index_visible_interactions_by_date',
+    up: 'CREATE INDEX idx_interactions_visible_created ON interactions(created_at DESC) WHERE deleted_at IS NULL;',
+    down: 'DROP INDEX idx_interactions_visible_created;',
+  },
 ]

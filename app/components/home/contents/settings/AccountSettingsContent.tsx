@@ -85,6 +85,7 @@ export default function AccountSettingsContent() {
         <SettingsRow title="Name" description="How Ito addresses you.">
           <Input
             id="name"
+            data-autosaves
             type="text"
             value={user?.name ?? ''}
             onChange={e => setName(e.target.value)}
