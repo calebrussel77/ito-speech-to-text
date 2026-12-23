@@ -63,6 +63,7 @@ pub fn type_text_macos(text: &str, _char_delay: u64) -> Result<(), String> {
         key_v_up.set_flags(CGEventFlags::CGEventFlagCommand);
 
         // Post the events
+        crate::announce_paste();
         key_v_down.post(core_graphics::event::CGEventTapLocation::HID);
         thread::sleep(Duration::from_millis(10));
         key_v_up.post(core_graphics::event::CGEventTapLocation::HID);

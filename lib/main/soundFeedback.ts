@@ -151,7 +151,11 @@ const getCustomFileDisplayNameSync = () => {
   return path.basename(custom.path)
 }
 
-const buildActivePayload = (): PlaybackResult => {
+type SoundEvent =
+  | typeof IPC_EVENTS.INTERACTION_SOUND_PLAY
+  | typeof IPC_EVENTS.INTERACTION_SOUND_PREPARE
+
+const sendActiveSound = (event: SoundEvent): PlaybackResult => {
   const resolved = resolveActiveSoundPath()
   const soundPath = resolved.path
   if (!fs.existsSync(soundPath)) {
@@ -174,13 +178,13 @@ const buildActivePayload = (): PlaybackResult => {
   // jouait le son plusieurs secondes après le collage.
   const targetPill = getPillWindow()
   if (targetPill && !targetPill.isDestroyed()) {
-    targetPill.webContents.send(IPC_EVENTS.INTERACTION_SOUND_PLAY, payload)
+    targetPill.webContents.send(event, payload)
     return { success: true, target: 'pill', payload }
   }
 
   const targetMain = mainWindow
   if (targetMain && !targetMain.isDestroyed()) {
-    targetMain.webContents.send(IPC_EVENTS.INTERACTION_SOUND_PLAY, payload)
+    targetMain.webContents.send(event, payload)
     return { success: true, target: 'main', payload }
   }
 
@@ -272,15 +276,20 @@ export const installCustomInteractionSound = async (sourcePath: string) => {
   }
 }
 
+/** À appeler dès que le traitement commence, pour que le son parte sans délai. */
+export const prepareInteractionCompletionSound = () => {
+  sendActiveSound(IPC_EVENTS.INTERACTION_SOUND_PREPARE)
+}
+
 export const playInteractionCompletionSound = () => {
-  const result = buildActivePayload()
+  const result = sendActiveSound(IPC_EVENTS.INTERACTION_SOUND_PLAY)
   if (!result.success) {
     console.warn(`[soundFeedback] ${result.message}`)
   }
 }
 
 export const playInteractionCompletionSoundTest = () => {
-  const result = buildActivePayload()
+  const result = sendActiveSound(IPC_EVENTS.INTERACTION_SOUND_PLAY)
   if (!result.success) {
     console.warn(`[soundFeedback] ${result.message}`)
     return result

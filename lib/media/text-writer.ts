@@ -11,8 +11,13 @@ interface TextWriterOptions {
 
 const nativeModuleName = 'text-writer'
 
+/**
+ * Colle le texte dans le champ actif. `onPaste` est appelé une seule fois, à
+ * l'instant où le collage part, ou à défaut quand le programme se termine.
+ */
 export function setFocusedText(
   text: string,
+  onPaste: () => void = () => {},
   options: TextWriterOptions = { delay: 0, charDelay: 0 },
 ): Promise<boolean> {
   return new Promise(resolve => {
@@ -41,7 +46,14 @@ export function setFocusedText(
     // Add the text as the final argument with -- separator to prevent flag parsing
     args.push('--', text)
 
-    execFile(
+    let announced = false
+    const announcePaste = () => {
+      if (announced) return
+      announced = true
+      onPaste()
+    }
+
+    const child = execFile(
       binaryPath,
       args,
       {
@@ -51,6 +63,7 @@ export function setFocusedText(
         },
       },
       (err, _stdout, stderr) => {
+        announcePaste()
         if (err) {
           console.error('text-writer error:', stderr)
           return resolve(false)
@@ -58,5 +71,6 @@ export function setFocusedText(
         resolve(true)
       },
     )
+    child.stdout?.once('data', announcePaste)
   })
 }

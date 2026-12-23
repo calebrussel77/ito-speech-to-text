@@ -25,7 +25,7 @@ describe('TextInserter', () => {
       const result = await textInserter.insertText(transcript)
 
       expect(result).toBe(true)
-      expect(mockSetFocusedText).toHaveBeenCalledWith(transcript)
+      expect(mockSetFocusedText).toHaveBeenCalledWith(transcript, undefined)
     })
 
     test('should return false for empty transcript', async () => {
@@ -71,7 +71,7 @@ describe('TextInserter', () => {
       for (const transcript of transcripts) {
         const result = await textInserter.insertText(transcript)
         expect(result).toBe(true)
-        expect(mockSetFocusedText).toHaveBeenCalledWith(transcript)
+        expect(mockSetFocusedText).toHaveBeenCalledWith(transcript, undefined)
       }
 
       expect(mockSetFocusedText).toHaveBeenCalledTimes(transcripts.length)
@@ -85,7 +85,7 @@ describe('TextInserter', () => {
       const result = await textInserter.insertText('test')
 
       expect(result).toBe(false)
-      expect(mockSetFocusedText).toHaveBeenCalledWith('test')
+      expect(mockSetFocusedText).toHaveBeenCalledWith('test', undefined)
     })
 
     test('should handle setFocusedText throwing error', async () => {
@@ -95,7 +95,7 @@ describe('TextInserter', () => {
       const result = await textInserter.insertText('test')
 
       expect(result).toBe(false)
-      expect(mockSetFocusedText).toHaveBeenCalledWith('test')
+      expect(mockSetFocusedText).toHaveBeenCalledWith('test', undefined)
     })
 
     test('should handle setFocusedText throwing non-Error object', async () => {

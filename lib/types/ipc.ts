@@ -5,6 +5,8 @@ export const IPC_EVENTS = {
   VOLUME_UPDATE: 'volume-update',
   SETTINGS_UPDATE: 'settings-update',
   INTERACTION_SOUND_PLAY: 'interaction-sound-play',
+  /** Le texte arrive bientôt : décoder le son et réveiller la sortie audio. */
+  INTERACTION_SOUND_PREPARE: 'interaction-sound-prepare',
   ONBOARDING_UPDATE: 'onboarding-update',
   USER_AUTH_UPDATE: 'user-auth-update',
   PENDING_DICTATIONS_UPDATE: 'pending-dictations-update',

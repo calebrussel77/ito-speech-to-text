@@ -16,7 +16,10 @@ import { timingCollector, TimingEventName } from './timing/TimingCollector'
 import { LocalTranscriptionError } from './transcription/LocalTranscriptionService'
 import { UNRECOVERABLE_CODES } from '../constants/transcription'
 import { STORE_KEYS } from '../constants/store-keys'
-import { playInteractionCompletionSound } from './soundFeedback'
+import {
+  playInteractionCompletionSound,
+  prepareInteractionCompletionSound,
+} from './soundFeedback'
 import { showNotification } from './notifications'
 import { resolveMode, resolveActiveMode } from './modes/activeMode'
 import type { Mode } from './sqlite/models'
@@ -216,6 +219,7 @@ export class ItoSessionManager {
       itoStreamController.endInteraction()
       recordingStateNotifier.notifyRecordingStopped()
       recordingStateNotifier.notifyProcessingStarted()
+      if (this.soundsEnabled()) prepareInteractionCompletionSound()
 
       // Runs in parallel with the transcription network call; it waits for
       // the keyboard to be fully released before simulating anything.
@@ -263,19 +267,21 @@ export class ItoSessionManager {
           this.grammarRulesService.addLeadingSpaceIfNeeded(textToInsert)
       }
 
-      // Le son signale que le texte est prêt, pas que la comptabilité est
-      // faite : il part avant le collage, que le curseur soit dans un champ
-      // ou non. Après, il attendait la simulation clavier puis l'écriture en
-      // base, et arrivait plusieurs secondes après le texte.
-      this.playInteractionCompletionSoundIfEnabled()
+      // Le son accompagne le texte : il part à l'instant du collage, signalé
+      // par le programme qui colle. Avant, il partait quand le texte était
+      // prêt, et le collage tombait de 60 ms à plus d'une seconde plus tard.
+      const playSound = () => {
+        if (this.soundsEnabled()) playInteractionCompletionSound()
+      }
 
       // Auto-paste off : le presse-papier plutôt que le curseur, avec une
       // notification — aucune fenêtre supplémentaire (décision D13).
       const pasteStartedAt = performance.now()
       if (mode?.autoPaste !== false) {
-        await this.textInserter.insertText(textToInsert)
+        await this.textInserter.insertText(textToInsert, playSound)
       } else {
         clipboard.writeText(textToInsert)
+        playSound()
         showNotification(
           'Ito — copié',
           'Le résultat est dans le presse-papier.',
@@ -350,11 +356,8 @@ export class ItoSessionManager {
     interactionManager.clearCurrentInteraction()
   }
 
-  private playInteractionCompletionSoundIfEnabled() {
-    const settings = store.get(STORE_KEYS.SETTINGS)
-    if (settings?.interactionSounds) {
-      playInteractionCompletionSound()
-    }
+  private soundsEnabled(): boolean {
+    return store.get(STORE_KEYS.SETTINGS)?.interactionSounds === true
   }
 }
 

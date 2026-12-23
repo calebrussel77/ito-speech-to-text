@@ -26,6 +26,7 @@ import type {
 import {
   playInteractionSoundPayload,
   prepareInteractionSound,
+  releaseInteractionSound,
 } from '@/app/utils/interactionSoundPlayer'
 
 /**
@@ -351,9 +352,7 @@ const Pill = () => {
       'processing-state-update',
       (state: ProcessingStatePayload) => {
         setIsProcessing(state.isProcessing)
-        if (state.isProcessing) {
-          prepareInteractionSound(useSettingsStore.getState().interactionSounds)
-        }
+        if (!state.isProcessing) releaseInteractionSound()
       },
     )
 
@@ -391,6 +390,13 @@ const Pill = () => {
       }
     })
 
+    const unsubPrepareSound = window.api.on(
+      IPC_EVENTS.INTERACTION_SOUND_PREPARE,
+      (payload: InteractionSoundPlayPayload) => {
+        void prepareInteractionSound(payload)
+      },
+    )
+
     const unsubInteractionSound = window.api.on(
       IPC_EVENTS.INTERACTION_SOUND_PLAY,
       (payload: InteractionSoundPlayPayload) => {
@@ -405,6 +411,7 @@ const Pill = () => {
       unsubSettings()
       unsubOnboarding()
       unsubUserAuth()
+      unsubPrepareSound()
       unsubInteractionSound()
     }
   }, [])

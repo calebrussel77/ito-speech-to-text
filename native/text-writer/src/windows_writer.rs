@@ -232,6 +232,7 @@ pub fn type_text_windows(text: &str, _char_delay: u64) -> Result<(), String> {
         parsed_combo
     };
 
+    crate::announce_paste();
     paste_with_combo(&mut enigo, combo_to_use)?;
 
     // The transcript deliberately stays in the clipboard (no restore of the

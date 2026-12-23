@@ -55,8 +55,12 @@ mock.module('./itoStreamController', () => ({
   itoStreamController: mockItoStreamController,
 }))
 
+const pasteAtOnce = async (_text: string, onPaste?: () => void) => {
+  onPaste?.()
+  return true
+}
 const mockTextInserter = {
-  insertText: mock(() => Promise.resolve(true)),
+  insertText: mock(pasteAtOnce),
 }
 mock.module('./text/TextInserter', () => ({
   TextInserter: class MockTextInserter {
@@ -150,10 +154,13 @@ mock.module('./modes/activeMode', () => ({
 
 const mockSoundFeedback = {
   playInteractionCompletionSound: mock(),
+  prepareInteractionCompletionSound: mock(),
 }
 mock.module('./soundFeedback', () => ({
   playInteractionCompletionSound:
     mockSoundFeedback.playInteractionCompletionSound,
+  prepareInteractionCompletionSound:
+    mockSoundFeedback.prepareInteractionCompletionSound,
 }))
 
 mock.module('electron-log', () => ({
@@ -247,7 +254,10 @@ describe('itoSessionManager (local mode)', () => {
     await session.completeSession()
 
     expect(mockItoStreamController.processLocalTranscription).toHaveBeenCalled()
-    expect(mockTextInserter.insertText).toHaveBeenCalledWith('test transcript')
+    expect(mockTextInserter.insertText).toHaveBeenCalledWith(
+      'test transcript',
+      expect.any(Function),
+    )
     expect(mockInteractionManager.createInteraction).toHaveBeenCalled()
     expect(
       mockSoundFeedback.playInteractionCompletionSound,
@@ -364,16 +374,26 @@ describe('itoSessionManager (local mode)', () => {
     ).toHaveBeenCalledTimes(1)
   })
 
-  test('the completion sound plays before the paste, not after the bookkeeping', async () => {
+  test('the completion sound is prepared early and plays when the paste lands', async () => {
     mockStore.get.mockReturnValue({ interactionSounds: true })
     const order: string[] = []
     mockSoundFeedback.playInteractionCompletionSound.mockImplementation(() => {
       order.push('sound')
     })
-    mockTextInserter.insertText.mockImplementation(async () => {
-      order.push('paste')
-      return true
-    })
+    mockSoundFeedback.prepareInteractionCompletionSound.mockImplementation(
+      () => {
+        order.push('prepare')
+      },
+    )
+    mockTextInserter.insertText.mockImplementation(
+      async (_text: string, onPaste?: () => void) => {
+        order.push('writer starts')
+        await Promise.resolve()
+        onPaste?.()
+        order.push('writer ends')
+        return true
+      },
+    )
     mockInteractionManager.createInteraction.mockImplementation(async () => {
       order.push('store')
     })
@@ -383,11 +403,20 @@ describe('itoSessionManager (local mode)', () => {
     await session.startSession('voice-to-text')
     await session.completeSession()
 
-    expect(order).toEqual(['sound', 'paste', 'store'])
+    expect(order).toEqual([
+      'prepare',
+      'writer starts',
+      'sound',
+      'writer ends',
+      'store',
+    ])
+    mockSoundFeedback.prepareInteractionCompletionSound.mockImplementation(
+      () => {},
+    )
     mockSoundFeedback.playInteractionCompletionSound.mockImplementation(
       () => {},
     )
-    mockTextInserter.insertText.mockImplementation(async () => true)
+    mockTextInserter.insertText.mockImplementation(pasteAtOnce)
     mockInteractionManager.createInteraction.mockImplementation(async () => {})
   })
 

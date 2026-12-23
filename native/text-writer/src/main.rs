@@ -41,6 +41,16 @@ struct Args {
     char_delay: u64,
 }
 
+/// Tells Ito the paste is landing now, so that its sound plays with the text:
+/// starting this process alone takes from 60 ms to over a second.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn announce_paste() {
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    // Nobody listening is not a reason to lose the paste.
+    let _ = writeln!(stdout, "pasting").and_then(|()| stdout.flush());
+}
+
 fn main() {
     let args = Args::parse();
 
