@@ -16,6 +16,11 @@ import {
   DEFAULT_SHORT_VOICE_KEY,
   resolveModel,
 } from '../constants/modelCatalog'
+import {
+  tinyAsrService,
+  type StreamingTranscriptEvent,
+} from './transcription/TinyAsrService'
+import { resolveTinyAsrPaths } from './transcription/tinyAsrModelManager'
 import { asrLanguageHint } from '../constants/modeLanguages'
 import { showNotification } from './notifications'
 import type { Mode } from './sqlite/models'
@@ -43,7 +48,10 @@ import {
   pendingDictationStore,
   type PendingDictationMeta,
 } from './transcription/PendingDictationStore'
-import { applyDictionaryCorrections } from './transcription/DictionaryCorrector'
+import {
+  applyDictionaryCorrections,
+  type DictionaryTerm,
+} from './transcription/DictionaryCorrector'
 import { sanitizeTranscript } from './transcription/hallucinationFilter'
 import { interactionManager } from './interactions/InteractionManager'
 import { recordingStateNotifier } from './recordingStateNotifier'
@@ -169,6 +177,13 @@ export class ItoStreamController {
   private currentMode: Mode | null = null
   private encoder: StreamingMp3Encoder | null = null
   private detachEncoder: (() => void) | null = null
+  private detachLocalStream: (() => void) | null = null
+  private localStreamListener: ((ev: StreamingTranscriptEvent) => void) | null =
+    null
+  private localStreamStarted: Promise<void> | null = null
+  private localStreamActive = false
+  private localStreamFailed = false
+  private localBatchMode = false
 
   public async initialize(mode: Mode): Promise<boolean> {
     if (this.audioStreamManager.isCurrentlyStreaming()) {
@@ -178,11 +193,131 @@ export class ItoStreamController {
 
     this.audioStreamManager.initialize()
     this.currentMode = mode
-    this.startEncoder()
+    this.cleanupLocalStream()
+
+    const { voiceModel } = this.resolveVoiceModels(mode)
+    const localPaths =
+      voiceModel.provider === 'local' && !mode.identifySpeakers
+        ? resolveTinyAsrPaths(mode.language)
+        : null
+
+    if (localPaths) {
+      // Skip MP3 encoding entirely for local TinyASR modes to save CPU & RAM.
+      this.discardEncoder()
+      if (voiceModel.key === 'tinyasr-stream') {
+        this.startLocalStream(localPaths)
+      } else {
+        this.localBatchMode = true
+        // Pre-warm the worker while the user speaks so key release is instant.
+        tinyAsrService.ensureLoaded(localPaths, 4).catch(error => {
+          console.warn('[ItoStreamController] TinyASR pre-warm failed:', error)
+        })
+      }
+    } else {
+      this.startEncoder()
+    }
     console.log(
       `[ItoStreamController] Starting new interaction stream in mode "${mode.name}"`,
     )
     return true
+  }
+
+  private startLocalStream(
+    paths: NonNullable<ReturnType<typeof resolveTinyAsrPaths>>,
+  ) {
+    this.localStreamActive = true
+    this.localStreamFailed = false
+    let ready = false
+    const earlyChunks: Buffer[] = []
+    let liveDictionary: DictionaryTerm[] = []
+    let lastRawCommitted = ''
+    let lastCorrectedCommitted = ''
+
+    this.localStreamListener = ev => {
+      // Cache committed correction so partial updates only scan the short tail (<0.05ms).
+      if (ev.committed !== lastRawCommitted) {
+        lastRawCommitted = ev.committed
+        lastCorrectedCommitted =
+          liveDictionary.length > 0 && ev.committed
+            ? applyDictionaryCorrections(ev.committed, liveDictionary)
+            : ev.committed
+      }
+      const partial =
+        liveDictionary.length > 0 && ev.partial
+          ? applyDictionaryCorrections(ev.partial, liveDictionary)
+          : ev.partial
+      recordingStateNotifier.notifyStreamingTranscript({
+        committed: lastCorrectedCommitted,
+        partial,
+        isStreaming: ev.isStreaming,
+      })
+    }
+    tinyAsrService.on('update', this.localStreamListener)
+
+    this.detachLocalStream = this.audioStreamManager.onChunk(chunk => {
+      if (this.localStreamFailed) return
+      if (!ready) {
+        earlyChunks.push(chunk)
+        return
+      }
+      tinyAsrService.pushPcm(chunk)
+    })
+
+    // Fetch dictionary hotwords asynchronously; flush early audio in exact order.
+    this.localStreamStarted = (async () => {
+      try {
+        const vocab = await contextGrabber.getVocabulary().catch(() => ({
+          vocabularyWords: [] as string[],
+          dictionaryEntries: [] as DictionaryTerm[],
+        }))
+        liveDictionary = vocab.dictionaryEntries
+        await tinyAsrService.startStream({
+          paths,
+          hotwords: vocab.vocabularyWords,
+          beam: 4,
+          threads: 2,
+          lowCpu: true,
+        })
+        if (!this.localStreamActive) {
+          tinyAsrService.cancel()
+          return
+        }
+        ready = true
+        for (const chunk of earlyChunks) {
+          tinyAsrService.pushPcm(chunk)
+        }
+        earlyChunks.length = 0
+      } catch (error) {
+        console.warn(
+          '[ItoStreamController] TinyASR streaming start failed, will fall back:',
+          error,
+        )
+        this.localStreamFailed = true
+        earlyChunks.length = 0
+      }
+    })()
+  }
+
+  private cleanupLocalStream(cancelWorker = false) {
+    this.detachLocalStream?.()
+    this.detachLocalStream = null
+    if (this.localStreamListener) {
+      tinyAsrService.off('update', this.localStreamListener)
+      this.localStreamListener = null
+    }
+    const wasActive = this.localStreamActive
+    this.localStreamActive = false
+    this.localStreamFailed = false
+    this.localBatchMode = false
+    this.localStreamStarted = null
+    if (cancelWorker && wasActive) {
+      tinyAsrService.cancel()
+      recordingStateNotifier.notifyStreamingTranscript({
+        committed: '',
+        partial: '',
+        isStreaming: false,
+      })
+    }
   }
 
   // L'encodeur MP3 suit l'enregistrement bloc par bloc : au relâchement,
@@ -254,6 +389,7 @@ export class ItoStreamController {
 
     console.log('[ItoStreamController] Cancelling transcription')
     this.stopStreaming()
+    this.cleanupLocalStream(true)
     this.discardEncoder()
     this.audioStreamManager.clearInteractionAudio()
   }
@@ -312,7 +448,8 @@ export class ItoStreamController {
           sampleRate,
         }))
     } catch (error) {
-      // Silence ou clip trop court : l'encodeur n'a plus rien à produire.
+      // Silence ou clip trop court : l'encodeur et le stream local n'ont plus rien à produire.
+      this.cleanupLocalStream(true)
       this.discardEncoder()
       throw error
     }
@@ -369,17 +506,27 @@ export class ItoStreamController {
       .catch(() => {})
 
     const advancedSettings = getAdvancedSettings()
-    this.initializeGroq(advancedSettings.groqApiKey)
+    const preDecision = this.decidePath(
+      mode,
+      payload.bytes,
+      durationMs,
+      advancedSettings,
+    )
+    if (preDecision.path !== 'local') {
+      this.initializeGroq(advancedSettings.groqApiKey)
+    } else if (advancedSettings.groqApiKey?.trim()) {
+      // Optional safety net if the local worker crashes.
+      try {
+        localTranscriptionService.initialize(advancedSettings.groqApiKey)
+      } catch (error) {
+        console.warn('[ItoStreamController] Groq fallback init failed:', error)
+      }
+    }
 
     let asr: AsrOutcome
     let asrMs = 0
     try {
-      const decision = this.decidePath(
-        mode,
-        payload.bytes,
-        durationMs,
-        advancedSettings,
-      )
+      const decision = preDecision
       // This throw must stay inside the try: the catch right below is what
       // links the WAV (`error.pendingDictationPath`), carries the duration
       // (`error.audioDurationMs`) and shows the "dictée sauvegardée"
@@ -399,10 +546,14 @@ export class ItoStreamController {
         : TimingEventName.LOCAL_TRANSCRIBE
       const asrStartedAt = performance.now()
       asr = await timingCollector.timeAsync(timingEvent, () =>
-        this.runAsr(path, payload, mode, vocabulary, advancedSettings),
+        this.runAsr(path, payload, mode, vocabulary, advancedSettings, {
+          retry: true,
+          rawPcm: rawAudio,
+        }),
       )
       asrMs = Math.round(performance.now() - asrStartedAt)
     } catch (error: any) {
+      this.cleanupLocalStream(true)
       const pendingPath = await pendingReady
       await metaReady
       if (pendingPath) {
@@ -510,6 +661,9 @@ export class ItoStreamController {
     advancedSettings: AdvancedSettings,
   ) {
     const { voiceModel } = this.resolveVoiceModels(mode)
+    const hasLocalModel =
+      voiceModel.provider === 'local' &&
+      resolveTinyAsrPaths(mode.language) !== null
     return chooseTranscriptionPath({
       voiceModelProvider: voiceModel.provider,
       durationMs,
@@ -519,6 +673,7 @@ export class ItoStreamController {
       hasDeepgramKey: !!advancedSettings.deepgramApiKey?.trim(),
       hasOpenAIKey: !!advancedSettings.openaiApiKey?.trim(),
       hasGoogleKey: !!advancedSettings.googleApiKey?.trim(),
+      hasLocalModel,
     })
   }
 
@@ -534,7 +689,7 @@ export class ItoStreamController {
     mode: Mode,
     context: AsrContext,
     advancedSettings: AdvancedSettings,
-    options: { retry: boolean } = { retry: true },
+    options: { retry: boolean; rawPcm?: Buffer } = { retry: true },
   ): Promise<AsrOutcome> {
     const { voiceModel, groqModel } = this.resolveVoiceModels(mode)
     const languageHint = asrLanguageHint(mode.language)
@@ -565,6 +720,74 @@ export class ItoStreamController {
     // maquillé en dictée normale.
     const precise = async (): Promise<string | undefined> => {
       if (path === 'groq') return undefined
+
+      if (path === 'local') {
+        const localPaths = resolveTinyAsrPaths(mode.language)
+        if (!localPaths) {
+          this.cleanupLocalStream(true)
+          return undefined
+        }
+        try {
+          let text = ''
+          if (this.localStreamActive && this.localStreamStarted) {
+            await this.localStreamStarted
+            if (this.localStreamFailed) {
+              throw new Error('TinyASR streaming failed to initialize')
+            }
+            const res = await tinyAsrService.finish()
+            text = res.text
+            this.cleanupLocalStream(false)
+          } else {
+            const pcm =
+              options.rawPcm ??
+              (audio.format === 'wav' && audio.bytes.length > 44
+                ? audio.bytes.subarray(44)
+                : Buffer.alloc(0))
+            if (pcm.length < 2) {
+              throw new Error('No PCM audio available for local batch ASR')
+            }
+            console.log(
+              `[ItoStreamController] Starting TinyASR batch (${pcm.length} bytes, ${Math.round(pcm.length / 32)}ms)`,
+            )
+            await tinyAsrService.startBatch({
+              paths: localPaths,
+              hotwords: context.vocabularyWords,
+              beam: 4,
+              threads: 4,
+            })
+            const chunkSize = 64 * 1024
+            for (let off = 0; off < pcm.length; off += chunkSize) {
+              tinyAsrService.pushPcm(
+                pcm.subarray(off, Math.min(off + chunkSize, pcm.length)),
+              )
+            }
+            const res = await tinyAsrService.finish()
+            console.log(
+              `[ItoStreamController] TinyASR batch finished in ${res.finishMs}ms (${res.text.length} chars)`,
+            )
+            text = res.text
+            this.cleanupLocalStream(false)
+          }
+          asrEngine = voiceModel.slug
+          return text
+        } catch (error: any) {
+          this.cleanupLocalStream(true)
+          const message = error?.message || 'TinyASR local transcription failed'
+          if (!advancedSettings.groqApiKey?.trim()) {
+            throw new LocalTranscriptionError(message, 'MODEL_ERROR')
+          }
+          console.warn(
+            '[ItoStreamController] TinyASR failed, falling back to Groq:',
+            message,
+          )
+          showNotification(
+            'Ito — repli sur Groq',
+            'Le moteur local TinyASR a échoué ; la dictée est transcrite par Groq.',
+          )
+          asrFallback = { from: voiceModel.slug, code: 'LOCAL_ERROR', message }
+          return undefined
+        }
+      }
 
       const provider: Provider = path
       const model = path === 'deepgram' ? 'deepgram/nova-3' : voiceModel.slug
@@ -674,6 +897,9 @@ export class ItoStreamController {
         lowConfidence = detailed.lowConfidence ?? []
         return detailed.text
       }))
+
+    // Keep local sidecar clean when batch mode finishes.
+    if (this.localBatchMode) this.cleanupLocalStream(false)
 
     // Filet commun à tous les moteurs : Groq filtre déjà par segment, les
     // autres n'ont rien. Un texte qui n'est qu'une hallucination classique

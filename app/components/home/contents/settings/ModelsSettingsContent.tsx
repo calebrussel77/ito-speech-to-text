@@ -8,6 +8,7 @@ import {
 } from '@/lib/constants/modelCatalog'
 import ModelTable from './models/ModelTable'
 import ProviderKeyRow, { type KeyRejection } from './models/ProviderKeyRow'
+import LocalModelsSection from './models/LocalModelsSection'
 import ModelSelect from '../modes/ModelSelect'
 
 /**
@@ -34,6 +35,7 @@ export default function ModelsSettingsContent() {
   } = useAdvancedSettingsStore()
 
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
+  const [hasLocalModel, setHasLocalModel] = useState(false)
 
   // Read once on mount: the main process only returns a failure that still
   // describes the key currently stored, so there is nothing to keep in sync.
@@ -62,6 +64,7 @@ export default function ModelsSettingsContent() {
   if (googleApiKey) availableProviders.add('google')
   if (openaiApiKey) availableProviders.add('openai')
   if (deepgramApiKey) availableProviders.add('deepgram')
+  if (hasLocalModel) availableProviders.add('local')
 
   return (
     <div className="px-1.5">
@@ -146,6 +149,8 @@ export default function ModelsSettingsContent() {
           onTest={key => window.api.testGoogleApiKey(key)}
         />
       </SettingsGroup>
+
+      <LocalModelsSection onStatusChange={setHasLocalModel} />
 
       <SettingsGroup title="Defaults">
         <SettingsRow

@@ -5,6 +5,7 @@ const nativeBinaries = [
   'text-writer',
   'active-application',
   'selected-text-reader',
+  'tinyasr-worker',
 ]
 
 const customSoundResources = {

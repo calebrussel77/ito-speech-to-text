@@ -7,7 +7,7 @@ import {
   Sparkles,
   Chip,
 } from '@mynaui/icons-react'
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ItoIcon } from '../icons/ItoIcon'
 import { useMainStore } from '@/app/store/useMainStore'
 import { useAudioStore } from '@/app/store/useAudioStore'
@@ -63,6 +63,25 @@ export default function HomeShell({
   const { keyboardShortcuts } = useSettingsStore()
   const platform = usePlatform()
   const groqApiKey = useAdvancedSettingsStore(s => s.groqApiKey)
+  const [hasLocalModel, setHasLocalModel] = useState(false)
+
+  useEffect(() => {
+    window.api?.tinyasr
+      ?.getStatus()
+      .then(
+        (status: {
+          sharedReady?: boolean
+          packs?: { installed?: boolean }[]
+        }) => {
+          setHasLocalModel(
+            Boolean(
+              status?.sharedReady && status.packs?.some(pack => pack.installed),
+            ),
+          )
+        },
+      )
+      .catch(() => setHasLocalModel(false))
+  }, [currentPage])
 
   // L'accord du raccourci par défaut s'il existe, sinon celui de Voice to text
   // — la barre latérale annonce ce qu'une pression déclenche, et depuis que le
@@ -72,7 +91,7 @@ export default function HomeShell({
     keyboardShortcuts.find(s => s.modeId === 'voice-to-text')
   )?.keys as KeyName[] | undefined
 
-  const canDictate = !!groqApiKey?.trim()
+  const canDictate = !!groqApiKey?.trim() || hasLocalModel
   const statusLabel = isRecording
     ? 'Listening'
     : canDictate
@@ -95,15 +114,30 @@ export default function HomeShell({
         <div
           className={`flex h-8 items-center gap-2 ${navExpanded ? 'px-3' : 'justify-center px-0'}`}
         >
-          <ItoIcon
-            className="w-[15px] shrink-0 text-foreground"
-            style={{ height: '18px' }}
-          />
+          <span className="relative inline-flex shrink-0">
+            <ItoIcon
+              className="w-[15px] shrink-0 text-foreground"
+              style={{ height: '18px' }}
+            />
+            {import.meta.env.DEV && !navExpanded && (
+              <span
+                className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-[2px] bg-amber-500 px-[2px] font-mono text-[5px] font-bold leading-none text-neutral-950"
+                aria-label="Development build"
+              >
+                DEV
+              </span>
+            )}
+          </span>
           {navExpanded && (
             <>
               <span className="font-heading text-[13px] font-semibold tracking-tight">
                 ito
               </span>
+              {import.meta.env.DEV && (
+                <span className="rounded border border-amber-500/40 bg-amber-500/20 px-1 py-[1px] font-mono text-[8px] font-semibold tracking-[0.08em] text-amber-400">
+                  DEV
+                </span>
+              )}
               {isPro && (
                 <span className="ml-auto rounded-full border border-border px-1.5 py-[1px] font-mono text-[8px] font-medium tracking-[0.12em] text-[var(--muted-foreground)]">
                   PRO

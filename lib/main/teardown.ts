@@ -6,11 +6,13 @@ import { allowAppNap } from './appNap'
 import { syncService } from './syncService'
 import { destroyAppTray } from './tray'
 import { timingCollector } from './timing/TimingCollector'
+import { tinyAsrService } from './transcription/TinyAsrService'
 
 export const teardown = () => {
   stopKeyListener()
   audioRecorderService.terminate()
   selectedTextReaderService.terminate()
+  tinyAsrService.shutdown()
   timingCollector.shutdown()
   syncService.stop()
   destroyAppTray()
@@ -23,6 +25,7 @@ const WIN_HELPERS = [
   'text-writer.exe',
   'active-application.exe',
   'selected-text-reader.exe',
+  'tinyasr-worker.exe',
   'electron-crashpad-handler.exe',
 ]
 

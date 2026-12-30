@@ -10,6 +10,7 @@ import { BAR_COUNT, BAR_WIDTH, BAR_GAP } from './contents/AudioBarsBase'
 import { LiveAudioBars } from './contents/LiveAudioBars'
 import { PreviewAudioBars } from './contents/PreviewAudioBars'
 import { ProcessingBars } from './contents/ProcessingBars'
+import { StreamingTranscriptCard } from './contents/StreamingTranscriptCard'
 import { useAudioStore } from '@/app/store/useAudioStore'
 import { useModesStore } from '@/app/store/useModesStore'
 import { modeColor } from '@/lib/constants/modeColors'
@@ -22,6 +23,7 @@ import type {
   RecordingStatePayload,
   ProcessingStatePayload,
   ActiveModePayload,
+  StreamingTranscriptPayload,
 } from '@/lib/types/ipc'
 import {
   playInteractionSoundPayload,
@@ -97,6 +99,23 @@ const globalStyles = `
       transform: scale(1.02);
     }
   }
+
+  @keyframes streamPulse {
+    0%, 100% {
+      opacity: 0.65;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.22);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-ito-stream-dot] {
+      animation: none !important;
+    }
+  }
 `
 
 /**
@@ -149,6 +168,10 @@ const PEEK_DURATION_MS = 1600
 
 /** Au-delà, le nom du mode s'abrège — la pill ne doit pas traverser l'écran. */
 const PEEK_NAME_MAX_WIDTH = 140
+/** Durée pendant laquelle le texte final reste affiché à pleine opacité après la fin du streaming. */
+const STREAM_HOLD_AFTER_FINISH_MS = 750
+/** Durée de l'animation de sortie de la carte streaming. */
+const STREAM_EXIT_MS = 260
 
 /**
  * La pastille du mode : 6 px, la seule couleur autorisée par la charte.
@@ -156,8 +179,9 @@ const PEEK_NAME_MAX_WIDTH = 140
  * C'est elle qui dit quel mode enregistre, avant même qu'on regarde l'icône.
  * Les barres, elles, restent blanches.
  */
-const ModeDot = ({ color }: { color: string }) => (
+const ModeDot = ({ color, pulsing }: { color: string; pulsing?: boolean }) => (
   <span
+    data-ito-stream-dot={pulsing ? 'true' : undefined}
     style={{
       width: '6px',
       height: '6px',
@@ -165,6 +189,8 @@ const ModeDot = ({ color }: { color: string }) => (
       backgroundColor: color,
       boxShadow: `0 0 6px ${color}66`,
       flexShrink: 0,
+      animation: pulsing ? 'streamPulse 1.4s ease-in-out infinite' : undefined,
+      willChange: pulsing ? 'opacity, transform' : undefined,
     }}
   />
 )
@@ -231,6 +257,16 @@ const Pill = () => {
   // l'aperçu ne doit pas dépendre de l'ordre dans lequel ils l'ont reçu.
   const [peekMode, setPeekMode] = useState<ActiveModePayload | null>(null)
   const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [streamingState, setStreamingState] =
+    useState<StreamingTranscriptPayload | null>(null)
+  const [streamExiting, setStreamExiting] = useState(false)
+  const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(
+    null,
+  )
+  const streamClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const streamExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pillHoveredRef = useRef(false)
+  const cardHoveredRef = useRef(false)
   const isManualRecordingRef = useRef(false)
   const [showItoBarAlways, setShowItoBarAlways] = useState(
     initialShowItoBarAlways,
@@ -276,9 +312,62 @@ const Pill = () => {
         )
       },
     )
+    const clearStreamTimers = () => {
+      if (streamClearTimerRef.current) {
+        clearTimeout(streamClearTimerRef.current)
+        streamClearTimerRef.current = null
+      }
+      if (streamExitTimerRef.current) {
+        clearTimeout(streamExitTimerRef.current)
+        streamExitTimerRef.current = null
+      }
+    }
+
+    const unsubStreaming = window.api.on(
+      IPC_EVENTS.STREAMING_TRANSCRIPT_UPDATE,
+      (payload: StreamingTranscriptPayload) => {
+        clearStreamTimers()
+        const hasText = Boolean(
+          payload.committed?.trim() || payload.partial?.trim(),
+        )
+        if (!hasText && !payload.isStreaming) {
+          setStreamExiting(false)
+          setStreamingState(null)
+          setRecordingStartedAt(Date.now())
+          if (cardHoveredRef.current) {
+            cardHoveredRef.current = false
+            if (!pillHoveredRef.current) {
+              window.api?.setPillMouseEvents?.(true, { forward: true })
+            }
+          }
+          return
+        }
+        setStreamExiting(false)
+        setStreamingState(payload)
+        if (!payload.isStreaming && hasText) {
+          // Laisse le temps au texte de reprendre sa pleine opacité (1),
+          // puis déclenche une sortie douce vers le bas.
+          streamClearTimerRef.current = setTimeout(() => {
+            setStreamExiting(true)
+            streamExitTimerRef.current = setTimeout(() => {
+              setStreamingState(null)
+              setStreamExiting(false)
+              if (cardHoveredRef.current) {
+                cardHoveredRef.current = false
+                if (!pillHoveredRef.current) {
+                  window.api?.setPillMouseEvents?.(true, { forward: true })
+                }
+              }
+            }, STREAM_EXIT_MS)
+          }, STREAM_HOLD_AFTER_FINISH_MS)
+        }
+      },
+    )
     return () => {
       unsubActiveMode()
+      unsubStreaming()
       if (peekTimerRef.current) clearTimeout(peekTimerRef.current)
+      clearStreamTimers()
     }
   }, [])
 
@@ -326,6 +415,17 @@ const Pill = () => {
           setRecordingModeId(state.modeId ?? '')
           setRecordingModeIcon(state.modeIcon ?? '')
           setRecordingModeColor(state.modeColor ?? '')
+          if (streamClearTimerRef.current) {
+            clearTimeout(streamClearTimerRef.current)
+            streamClearTimerRef.current = null
+          }
+          if (streamExitTimerRef.current) {
+            clearTimeout(streamExitTimerRef.current)
+            streamExitTimerRef.current = null
+          }
+          setStreamExiting(false)
+          setStreamingState(null)
+          setRecordingStartedAt(Date.now())
         }
 
         // Only track general recording analytics if it's not a manual recording
@@ -559,17 +659,35 @@ const Pill = () => {
 
   // Handle mouse enter - enable mouse events for the pill window and set hover state
   const handleMouseEnter = () => {
+    pillHoveredRef.current = true
     setIsHovered(true)
     if (window.api?.setPillMouseEvents) {
       window.api.setPillMouseEvents(false) // Enable mouse events
     }
   }
 
-  // Handle mouse leave - disable mouse events (with forwarding) for the pill window and clear hover state
+  // Handle mouse leave - disable mouse events (with forwarding) unless card is hovered
   const handleMouseLeave = () => {
+    pillHoveredRef.current = false
     setIsHovered(false)
+    if (!cardHoveredRef.current && window.api?.setPillMouseEvents) {
+      window.api.setPillMouseEvents(true, { forward: true })
+    }
+  }
+
+  // Enable scroll/wheel interaction on the floating transcript card without stealing
+  // pointer events when the cursor leaves both the card and the pill.
+  const handleCardMouseEnter = () => {
+    cardHoveredRef.current = true
     if (window.api?.setPillMouseEvents) {
-      window.api.setPillMouseEvents(true, { forward: true }) // Disable mouse events but keep forwarding
+      window.api.setPillMouseEvents(false)
+    }
+  }
+
+  const handleCardMouseLeave = () => {
+    cardHoveredRef.current = false
+    if (!pillHoveredRef.current && window.api?.setPillMouseEvents) {
+      window.api.setPillMouseEvents(true, { forward: true })
     }
   }
 
@@ -578,6 +696,7 @@ const Pill = () => {
     if (isHovered && !anyRecording) {
       setIsManualRecording(true)
       isManualRecordingRef.current = true
+      setRecordingStartedAt(Date.now())
       // Trigger recording start via IPC
       startRecording()
 
@@ -623,6 +742,11 @@ const Pill = () => {
     backdropFilter: 'blur(4px)',
     flexShrink: 0,
   }
+
+  const hasStreamCard = Boolean(
+    streamingState &&
+      (streamingState.committed.trim() || streamingState.partial.trim()),
+  )
 
   const renderContent = () => {
     if (isManualRecording) {
@@ -724,7 +848,12 @@ const Pill = () => {
     if (anyRecording) {
       return (
         <>
-          {modeDotColor && <ModeDot color={modeDotColor} />}
+          {modeDotColor && (
+            <ModeDot
+              color={modeDotColor}
+              pulsing={Boolean(streamingState?.isStreaming)}
+            />
+          )}
           <LiveAudioBars barColor={AUDIO_BAR_COLOR} />
           {modeGlyph && <ModeGlyph icon={modeGlyph} />}
         </>
@@ -789,24 +918,46 @@ const Pill = () => {
     <>
       <style>{globalStyles}</style>
       <div
-        style={pillStyle}
-        onClick={handleClick}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '8px',
+          pointerEvents: 'none',
+        }}
       >
-        {/* Le contenu garde sa largeur naturelle (`max-content`, jamais
-            comprimé) : c'est lui qu'on mesure, et la pill qui s'y adapte. */}
+        {hasStreamCard && streamingState && (
+          <StreamingTranscriptCard
+            committed={streamingState.committed}
+            partial={streamingState.partial}
+            isStreaming={streamingState.isStreaming}
+            exiting={streamExiting}
+            startedAt={recordingStartedAt}
+            accentColor={modeDotColor ?? THEME.accent.foreground}
+            onMouseEnter={handleCardMouseEnter}
+            onMouseLeave={handleCardMouseLeave}
+          />
+        )}
         <div
-          ref={contentRef}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: `${PILL_GAP}px`,
-            width: 'max-content',
-            flexShrink: 0,
-          }}
+          style={pillStyle}
+          onClick={handleClick}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
         >
-          {renderContent()}
+          {/* Le contenu garde sa largeur naturelle (`max-content`, jamais
+              comprimé) : c'est lui qu'on mesure, et la pill qui s'y adapte. */}
+          <div
+            ref={contentRef}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: `${PILL_GAP}px`,
+              width: 'max-content',
+              flexShrink: 0,
+            }}
+          >
+            {renderContent()}
+          </div>
         </div>
       </div>
     </>

@@ -6,6 +6,7 @@ import {
   ProcessingStatePayload,
   PendingDictationsPayload,
   ActiveModePayload,
+  StreamingTranscriptPayload,
 } from '../types/ipc'
 
 /**
@@ -80,6 +81,10 @@ export class RecordingStateNotifier {
     this.sendToWindows(IPC_EVENTS.PENDING_DICTATIONS_UPDATE, { count })
   }
 
+  public notifyStreamingTranscript(payload: StreamingTranscriptPayload) {
+    this.sendToWindows(IPC_EVENTS.STREAMING_TRANSCRIPT_UPDATE, payload)
+  }
+
   /**
    * Signals that `keyboardShortcuts` changed in the main-process store
    * outside of a renderer-initiated write (e.g. a mode delete pruning its
@@ -106,7 +111,8 @@ export class RecordingStateNotifier {
       | RecordingStatePayload
       | ProcessingStatePayload
       | PendingDictationsPayload
-      | ActiveModePayload,
+      | ActiveModePayload
+      | StreamingTranscriptPayload,
   ) {
     // Send to pill window
     getPillWindow()?.webContents.send(event, payload)

@@ -987,6 +987,42 @@ export function registerIPC() {
     }
   })
 
+  handleIPC('tinyasr:status', async () => {
+    const { getTinyAsrStatus } = await import(
+      '../main/transcription/tinyAsrModelManager'
+    )
+    return getTinyAsrStatus()
+  })
+
+  handleIPC(
+    'tinyasr:download',
+    async (event, packId: 'fr-de' | 'en-es-it-pt') => {
+      const { downloadTinyAsrPack } = await import(
+        '../main/transcription/tinyAsrModelManager'
+      )
+      const { IPC_EVENTS } = await import('../types/ipc')
+      return await downloadTinyAsrPack(packId, progress => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(IPC_EVENTS.TINYASR_DOWNLOAD_PROGRESS, {
+            packId,
+            ...progress,
+          })
+        }
+      })
+    },
+  )
+
+  handleIPC('tinyasr:delete', async (_e, packId: 'fr-de' | 'en-es-it-pt') => {
+    const { deleteTinyAsrPack } = await import(
+      '../main/transcription/tinyAsrModelManager'
+    )
+    const { tinyAsrService } = await import(
+      '../main/transcription/TinyAsrService'
+    )
+    tinyAsrService.shutdown()
+    return deleteTinyAsrPack(packId)
+  })
+
   // Server health check
   handleIPC('check-server-health', async () => {
     try {

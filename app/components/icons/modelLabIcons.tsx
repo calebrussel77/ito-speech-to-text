@@ -10,6 +10,7 @@ import GroqIcon from './GroqIcon'
 import MistralIcon from './MistralIcon'
 import OpenRouterIcon from './OpenRouterIcon'
 import QwenIcon from './QwenIcon'
+import TinyAsrIcon from './TinyAsrIcon'
 import ZaiIcon from './ZaiIcon'
 
 type LogoProps = { className?: string }
@@ -29,6 +30,7 @@ export const MODEL_LAB_ICONS: Record<
   mistral: MistralIcon,
   openai: ChatGPTIcon,
   qwen: QwenIcon,
+  tinyasr: TinyAsrIcon,
   zai: ZaiIcon,
 }
 
@@ -39,7 +41,13 @@ const GoogleProviderIcon = ({ className }: LogoProps) => (
 )
 
 export const PROVIDER_ICONS: Record<
-  'groq' | 'openrouter' | 'cerebras' | 'deepgram' | 'google' | 'openai',
+  | 'groq'
+  | 'openrouter'
+  | 'cerebras'
+  | 'deepgram'
+  | 'google'
+  | 'openai'
+  | 'local',
   React.ComponentType<LogoProps>
 > = {
   groq: GroqIcon,
@@ -48,4 +56,5 @@ export const PROVIDER_ICONS: Record<
   deepgram: DeepgramIcon,
   google: GoogleProviderIcon,
   openai: ChatGPTIcon,
+  local: TinyAsrIcon,
 }

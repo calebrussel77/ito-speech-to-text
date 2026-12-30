@@ -25,6 +25,7 @@ export type TranscriptionPath =
   | 'deepgram'
   | 'openai'
   | 'google'
+  | 'local'
 
 export type RouterInput = {
   voiceModelProvider: CatalogProvider
@@ -36,6 +37,7 @@ export type RouterInput = {
   hasDeepgramKey: boolean
   hasOpenAIKey: boolean
   hasGoogleKey: boolean
+  hasLocalModel?: boolean
 }
 
 export type RouterDecision =
@@ -52,6 +54,18 @@ function transportCeiling(provider: CatalogProvider): number {
 }
 
 export function chooseTranscriptionPath(input: RouterInput): RouterDecision {
+  // Un moteur local n'a aucun plafond de corps HTTP et ne dépend pas du réseau.
+  // Seule la diarisation reste réservée aux moteurs cloud compatibles.
+  if (input.voiceModelProvider === 'local' && !input.identifySpeakers) {
+    if (input.hasLocalModel) {
+      return { path: 'local' }
+    }
+    console.warn(
+      '[transcriptionRouter] Local TinyASR model missing, falling back to Groq',
+    )
+    return { path: 'groq' }
+  }
+
   // Seul Deepgram rend `words[].speaker` : un mode qui demande la diarisation
   // n'a rien à faire sur les deux autres chemins, quelle que soit la durée.
   const wantsFilePath =

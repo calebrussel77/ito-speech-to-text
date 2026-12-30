@@ -231,7 +231,9 @@ export default function ModelTable({
                     {(model.note || unavailable) && (
                       <span className="block truncate text-[10px] leading-snug text-[var(--subtle-foreground)]">
                         {unavailable
-                          ? `${PROVIDER_LABELS[model.provider]} key required`
+                          ? model.provider === 'local'
+                            ? 'Download a TinyASR pack above'
+                            : `${PROVIDER_LABELS[model.provider]} key required`
                           : model.note}
                       </span>
                     )}
@@ -286,7 +288,9 @@ export default function ModelTable({
                 onClick={() => onRequestKey(provider)}
                 className="text-[11px] text-[var(--muted-foreground)] underline-offset-2 transition-colors hover:text-foreground hover:underline"
               >
-                Add a {PROVIDER_LABELS[provider]} key →
+                {provider === 'local'
+                  ? 'Download a Local model ↑'
+                  : `Add a ${PROVIDER_LABELS[provider]} key →`}
               </button>
             ))}
           </div>

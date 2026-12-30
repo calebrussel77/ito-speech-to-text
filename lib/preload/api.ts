@@ -263,6 +263,14 @@ const api = {
   getProviderFailure: (provider: 'openrouter' | 'deepgram') =>
     ipcRenderer.invoke('get-provider-failure', provider),
 
+  tinyasr: {
+    getStatus: () => ipcRenderer.invoke('tinyasr:status'),
+    downloadPack: (packId: 'fr-de' | 'en-es-it-pt') =>
+      ipcRenderer.invoke('tinyasr:download', packId),
+    deletePack: (packId: 'fr-de' | 'en-es-it-pt') =>
+      ipcRenderer.invoke('tinyasr:delete', packId),
+  },
+
   modes: {
     getAll: () => ipcRenderer.invoke('modes:get-all'),
     create: (preset: string, name: string) =>

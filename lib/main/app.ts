@@ -1,7 +1,9 @@
 import { BrowserWindow, shell, screen, app, protocol, net } from 'electron'
 import { join } from 'path'
 import appIcon from '@/resources/build/icon.png?asset'
+import appIconDev from '@/resources/build/icon-dev.png?asset'
 import { pathToFileURL } from 'url'
+import { APP_DISPLAY_NAME, IS_DEV_ENV } from './env'
 import store, { SettingsStore } from './store'
 import { STORE_KEYS } from '../constants/store-keys'
 import { isWorking } from './appNap'
@@ -130,11 +132,11 @@ export function createAppWindow(
     // Doit correspondre à --background (#0A0A0A) : c'est la couleur peinte
     // pendant le premier frame, avant que le CSS ne soit appliqué.
     backgroundColor: '#0a0a0a',
-    icon: appIcon,
+    icon: IS_DEV_ENV ? appIconDev : appIcon,
     frame: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 11 },
-    title: 'Ito',
+    title: APP_DISPLAY_NAME,
     maximizable: false,
     resizable: false,
     webPreferences: {
@@ -224,8 +226,8 @@ export function createAppWindow(
   return mainWindow
 }
 
-const PILL_MAX_WIDTH = 220
-const PILL_MAX_HEIGHT = 88
+const PILL_MAX_WIDTH = 440
+const PILL_MAX_HEIGHT = 250
 export function createPillWindow(): void {
   const win = new BrowserWindow({
     width: PILL_MAX_WIDTH,

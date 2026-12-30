@@ -20,6 +20,7 @@ export type CatalogProvider =
   | 'google'
   | 'openai'
   | 'deepgram'
+  | 'local'
 
 /** Display name of each provider, shared by every screen that names one. */
 export const PROVIDER_LABELS: Record<CatalogProvider, string> = {
@@ -28,6 +29,7 @@ export const PROVIDER_LABELS: Record<CatalogProvider, string> = {
   google: 'Google',
   openai: 'OpenAI',
   deepgram: 'Deepgram',
+  local: 'Local',
 }
 
 /**
@@ -47,6 +49,7 @@ export type ModelLab =
   | 'mistral'
   | 'openai'
   | 'qwen'
+  | 'tinyasr'
   | 'zai'
 
 export type ModelKind = 'voice' | 'text'
@@ -121,6 +124,30 @@ export interface CatalogModel {
 }
 
 export const VOICE_MODELS: CatalogModel[] = [
+  {
+    key: 'tinyasr-stream',
+    kind: 'voice',
+    label: 'TinyASR Streaming',
+    slug: 'tinyasr/stream',
+    provider: 'local',
+    lab: 'tinyasr',
+    price: '$0 / h',
+    speed: 5,
+    accuracy: 4,
+    note: 'Offline live streaming',
+  },
+  {
+    key: 'tinyasr-local',
+    kind: 'voice',
+    label: 'TinyASR Batch',
+    slug: 'tinyasr/batch',
+    provider: 'local',
+    lab: 'tinyasr',
+    price: '$0 / h',
+    speed: 4,
+    accuracy: 5,
+    note: 'Offline, highest local acc.',
+  },
   {
     key: 'whisper-large-v3-turbo',
     kind: 'voice',

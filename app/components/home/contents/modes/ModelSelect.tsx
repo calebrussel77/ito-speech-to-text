@@ -111,7 +111,9 @@ export default function ModelSelect({
     : !anyAvailable
       ? 'No provider key yet — add one in Models → Providers to pick a model.'
       : selectedIsUnavailable && selected
-        ? `${selected.label} can't run without a ${PROVIDER_LABELS[selected.provider]} key — add one in Models → Providers.`
+        ? selected.provider === 'local'
+          ? `${selected.label} needs a downloaded TinyASR pack — download one in Models → Local models.`
+          : `${selected.label} can't run without a ${PROVIDER_LABELS[selected.provider]} key — add one in Models → Providers.`
         : null
 
   return (
@@ -144,7 +146,10 @@ export default function ModelSelect({
                 <SelectGroup>
                   <SelectLabel>
                     {PROVIDER_LABELS[provider]}
-                    {!providerAvailable && ' — no key yet'}
+                    {!providerAvailable &&
+                      (provider === 'local'
+                        ? ' — not downloaded yet'
+                        : ' — no key yet')}
                   </SelectLabel>
                   {providerModels.map(model => (
                     <SelectItem

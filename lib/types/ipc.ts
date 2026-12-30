@@ -12,6 +12,10 @@ export const IPC_EVENTS = {
   PENDING_DICTATIONS_UPDATE: 'pending-dictations-update',
   ACTIVE_MODE_UPDATE: 'active-mode-update',
   KEYBOARD_SHORTCUTS_UPDATE: 'keyboard-shortcuts-update',
+  /** Live streaming transcript preview emitted by TinyASR. */
+  STREAMING_TRANSCRIPT_UPDATE: 'streaming-transcript-update',
+  /** Download progress of a local TinyASR model pack. */
+  TINYASR_DOWNLOAD_PROGRESS: 'tinyasr-download-progress',
   /** Demande à la fenêtre principale de s'ouvrir sur une page donnée. */
   OPEN_PAGE: 'open-page',
 } as const
@@ -51,6 +55,18 @@ export interface VolumeUpdatePayload {
 
 export interface PendingDictationsPayload {
   count: number
+}
+
+export interface StreamingTranscriptPayload {
+  committed: string
+  partial: string
+  isStreaming: boolean
+}
+
+export interface TinyAsrDownloadProgressPayload {
+  packId: string
+  stage: string
+  percent: number
 }
 
 export interface InteractionSoundPlayPayload {

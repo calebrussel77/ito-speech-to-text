@@ -106,6 +106,26 @@ export default function ModeEditor({
     }
   }, [])
 
+  const [hasLocalModel, setHasLocalModel] = useState(false)
+
+  useEffect(() => {
+    window.api?.tinyasr
+      ?.getStatus()
+      .then(
+        (status: {
+          sharedReady?: boolean
+          packs?: { installed?: boolean }[]
+        }) => {
+          setHasLocalModel(
+            Boolean(
+              status?.sharedReady && status.packs?.some(pack => pack.installed),
+            ),
+          )
+        },
+      )
+      .catch(() => setHasLocalModel(false))
+  }, [])
+
   const availableProviders = useMemo(() => {
     const providers = new Set<string>()
     if (groqApiKey) providers.add('groq')
@@ -113,8 +133,16 @@ export default function ModeEditor({
     if (deepgramApiKey) providers.add('deepgram')
     if (googleApiKey) providers.add('google')
     if (openaiApiKey) providers.add('openai')
+    if (hasLocalModel) providers.add('local')
     return providers
-  }, [groqApiKey, openRouterApiKey, deepgramApiKey, googleApiKey, openaiApiKey])
+  }, [
+    groqApiKey,
+    openRouterApiKey,
+    deepgramApiKey,
+    googleApiKey,
+    openaiApiKey,
+    hasLocalModel,
+  ])
 
   useEffect(() => {
     if (!mode) onBack()

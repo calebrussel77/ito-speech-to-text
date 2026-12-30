@@ -17,6 +17,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   google: 'Google',
   openai: 'OpenAI',
   deepgram: 'Deepgram',
+  local: 'Local',
 }
 
 function LogoWithTooltip({

@@ -27,6 +27,27 @@ describe('chooseTranscriptionPath', () => {
     ).toEqual({ path: 'openrouter' })
   })
 
+  test('a local TinyASR model routes locally when downloaded, regardless of length', () => {
+    expect(
+      chooseTranscriptionPath(
+        input({
+          voiceModelProvider: 'local',
+          hasLocalModel: true,
+          durationMs: 3_600_000,
+          wavBytes: 115_000_000,
+        }),
+      ),
+    ).toEqual({ path: 'local' })
+  })
+
+  test('a local TinyASR model falls back to Groq when its pack is missing', () => {
+    expect(
+      chooseTranscriptionPath(
+        input({ voiceModelProvider: 'local', hasLocalModel: false }),
+      ),
+    ).toEqual({ path: 'groq' })
+  })
+
   test('a short dictation follows its model provider — one path each', () => {
     // Nova 3 est servi par Deepgram, les GPT Transcribe par OpenAI, les Gemini
     // par Google : le fournisseur du modèle choisi EST le chemin, dès lors que

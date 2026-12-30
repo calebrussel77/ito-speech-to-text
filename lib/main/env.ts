@@ -16,8 +16,11 @@ if (!stage) {
 const userDataDir = path.join(app.getPath('appData'), `Ito-${stage}`)
 app.setPath('userData', userDataDir)
 
-if (stage !== 'prod') {
-  app.setName(`Ito (${stage})`)
-}
-
 export const ITO_ENV = stage
+export const IS_DEV_ENV = stage !== 'prod'
+export const APP_DISPLAY_NAME =
+  stage === 'prod' ? 'Ito' : stage === 'local' ? 'Ito Dev' : `Ito (${stage})`
+
+if (IS_DEV_ENV) {
+  app.setName(APP_DISPLAY_NAME)
+}

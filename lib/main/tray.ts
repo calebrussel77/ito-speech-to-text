@@ -5,17 +5,21 @@ import store, { SettingsStore } from './store'
 import { STORE_KEYS } from '../constants/store-keys'
 import { openMainWindow } from './app'
 import { voiceInputService } from './voiceInputService'
+import { APP_DISPLAY_NAME, IS_DEV_ENV } from './env'
 
 let tray: Tray | null = null
-const TRAY_GUID = '7c6b7a2e-0d7e-4a4a-9d3d-2a3d9b6f2b10' // This is a GUID for the tray icon, ensures that the icon maintains position across restarts
+const TRAY_GUID = IS_DEV_ENV
+  ? '4f9b2c1a-8e3d-4a5b-b2c1-9d8e7f6a5b4c'
+  : '7c6b7a2e-0d7e-4a4a-9d3d-2a3d9b6f2b10' // Keep prod and dev tray positions distinct
 const TRAY_HEIGHT = 16
 
 function getTrayIconPath(): string {
+  const fileName = IS_DEV_ENV ? 'ito-logo-dev.png' : 'ito-logo.png'
   // Use the repo resource path in dev and the app resources path in prod
   if (!app.isPackaged) {
-    return join(__dirname, '../../resources/build/ito-logo.png')
+    return join(__dirname, `../../resources/build/${fileName}`)
   }
-  return join(process.resourcesPath, 'build', 'ito-logo.png')
+  return join(process.resourcesPath, `build/${fileName}`)
 }
 
 async function buildMicrophoneSubmenu(): Promise<
@@ -89,7 +93,7 @@ async function rebuildTrayMenu(): Promise<void> {
     },
     { type: 'separator' },
     {
-      label: 'Quit Ito',
+      label: `Quit ${APP_DISPLAY_NAME}`,
       role: 'quit',
     },
   ]
@@ -112,7 +116,7 @@ export async function createAppTray(): Promise<void> {
   const trayImage = image.resize({ height: TRAY_HEIGHT })
 
   tray = new Tray(trayImage, TRAY_GUID)
-  tray.setToolTip('Ito')
+  tray.setToolTip(APP_DISPLAY_NAME)
 
   await rebuildTrayMenu()
 
