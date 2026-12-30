@@ -923,17 +923,6 @@ export function registerIPC() {
     }
   })
 
-  handleIPC('test-deepgram-api-key', async (_e, apiKey: string) => {
-    const { deepgramTranscriptionService } = await import(
-      '../main/transcription/DeepgramTranscriptionService'
-    )
-    try {
-      return await deepgramTranscriptionService.testConnection(apiKey)
-    } catch (error: any) {
-      return { ok: false, message: error?.message || 'Unable to test key' }
-    }
-  })
-
   handleIPC('test-google-api-key', async (_e, apiKey: string) => {
     const { googleTranscriptionService } = await import(
       '../main/transcription/GoogleTranscriptionService'
@@ -976,9 +965,11 @@ export function registerIPC() {
     )
     const advancedSettings = getAdvancedSettings()
     const apiKey =
-      provider === 'deepgram'
-        ? advancedSettings?.deepgramApiKey
-        : advancedSettings?.openRouterApiKey
+      provider === 'google'
+        ? advancedSettings?.googleApiKey
+        : provider === 'openai'
+          ? advancedSettings?.openaiApiKey
+          : advancedSettings?.openRouterApiKey
     try {
       return getProviderFailure(provider, apiKey)
     } catch (error) {

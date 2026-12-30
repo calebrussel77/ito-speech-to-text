@@ -10,7 +10,6 @@ const input = (overrides: Record<string, unknown> = {}) => ({
   wavBytes: 1_000_000,
   identifySpeakers: false,
   hasOpenRouterKey: true,
-  hasDeepgramKey: true,
   hasOpenAIKey: true,
   hasGoogleKey: true,
   ...overrides,
@@ -54,17 +53,6 @@ describe('chooseTranscriptionPath', () => {
         chooseTranscriptionPath(input({ voiceModelProvider: provider })),
       ).toEqual({ path: provider })
     }
-  })
-
-  test('a deprecated deepgram model redirects to Gemini first', () => {
-    expect(
-      chooseTranscriptionPath(input({ voiceModelProvider: 'deepgram' })),
-    ).toEqual({ path: 'google' })
-    expect(
-      chooseTranscriptionPath(
-        input({ voiceModelProvider: 'deepgram', hasGoogleKey: false }),
-      ),
-    ).toEqual({ path: 'openrouter' })
   })
 
   test('a new-provider model without its key falls back to Groq', () => {

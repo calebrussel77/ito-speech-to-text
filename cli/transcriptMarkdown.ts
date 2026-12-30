@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { SpeakerSegment } from '../lib/main/transcription/DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../lib/transcription/speakerTranscript'
 
 export type TranscriptDocument = {
   audioPath: string

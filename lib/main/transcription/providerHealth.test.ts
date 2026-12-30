@@ -26,7 +26,7 @@ const {
 
 /** Records a failure and feeds it back in as if it had been persisted. */
 const persistFailure = (
-  provider: 'openrouter' | 'deepgram',
+  provider: 'openrouter' | 'google' | 'openai',
   code: string,
   apiKey = KEY,
 ) => {
@@ -141,7 +141,7 @@ describe('providerHealth', () => {
     }
 
     expect(getProviderFailure('openrouter', KEY)?.code).toBe('INVALID_API_KEY')
-    expect(getProviderFailure('deepgram', KEY)).toBeNull()
+    expect(getProviderFailure('google', KEY)).toBeNull()
   })
 
   test('a success after a legacy rejection permanently clears it, not just until the next read', () => {
@@ -188,19 +188,19 @@ describe('providerHealth', () => {
 
   test('each provider keeps its own record', () => {
     recordProviderFailure({
-      provider: 'deepgram',
+      provider: 'google',
       code: 'INVALID_API_KEY',
       message: 'refused',
-      model: 'deepgram/nova-3',
+      model: 'gemini-3.7-flash',
       apiKey: KEY,
     })
 
     const [path] = mockStoreSet.mock.calls.at(-1)!
-    expect(path).toBe('advancedSettings.providerFailures.deepgram')
+    expect(path).toBe('advancedSettings.providerFailures.google')
   })
 
   test('the notice names the provider that failed', () => {
-    expect(failureNotice('deepgram', 'INVALID_API_KEY')).toContain('Deepgram')
+    expect(failureNotice('google', 'INVALID_API_KEY')).toContain('Google')
     expect(failureNotice('openrouter', 'INVALID_API_KEY')).toContain(
       'OpenRouter',
     )

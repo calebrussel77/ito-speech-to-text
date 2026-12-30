@@ -60,7 +60,6 @@ export default function ModeEditor({
   const {
     groqApiKey,
     openRouterApiKey,
-    deepgramApiKey,
     googleApiKey,
     openaiApiKey,
   } = useAdvancedSettingsStore()
@@ -130,7 +129,6 @@ export default function ModeEditor({
     const providers = new Set<string>()
     if (groqApiKey) providers.add('groq')
     if (openRouterApiKey) providers.add('openrouter')
-    if (deepgramApiKey) providers.add('deepgram')
     if (googleApiKey) providers.add('google')
     if (openaiApiKey) providers.add('openai')
     if (hasLocalModel) providers.add('local')
@@ -138,7 +136,6 @@ export default function ModeEditor({
   }, [
     groqApiKey,
     openRouterApiKey,
-    deepgramApiKey,
     googleApiKey,
     openaiApiKey,
     hasLocalModel,

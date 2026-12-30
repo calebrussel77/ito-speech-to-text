@@ -1,5 +1,5 @@
 import { LocalTranscriptionError } from './LocalTranscriptionService'
-import type { SpeakerSegment } from './DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../../transcription/speakerTranscript'
 
 /**
  * OpenAI en direct comme moteur de transcription de fichiers.
@@ -136,7 +136,7 @@ class OpenAITranscriptionService {
     }
     if (audio.length > OPENAI_MAX_BYTES) {
       throw new LocalTranscriptionError(
-        `This file is ${Math.round(audio.length / 1024 / 1024)} MB — OpenAI accepts 25 MB at most. Pick Deepgram or Gemini for it in Models.`,
+        `This file is ${Math.round(audio.length / 1024 / 1024)} MB — OpenAI accepts 25 MB at most. Pick Gemini for it in Models.`,
         'MODEL_ERROR',
       )
     }

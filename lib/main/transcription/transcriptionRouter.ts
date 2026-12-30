@@ -22,7 +22,6 @@ export const OPENROUTER_MAX_BYTES = 6 * 1024 * 1024
 export type TranscriptionPath =
   | 'groq'
   | 'openrouter'
-  | 'deepgram'
   | 'openai'
   | 'google'
   | 'local'
@@ -34,7 +33,6 @@ export type RouterInput = {
   /** Le mode demande la séparation des locuteurs. */
   identifySpeakers: boolean
   hasOpenRouterKey: boolean
-  hasDeepgramKey: boolean
   hasOpenAIKey: boolean
   hasGoogleKey: boolean
   hasLocalModel?: boolean
@@ -114,15 +112,6 @@ export function chooseTranscriptionPath(input: RouterInput): RouterDecision {
       return { path: 'groq' }
     }
     return { path: 'openrouter' }
-  }
-
-  if (input.voiceModelProvider === 'deepgram') {
-    console.warn(
-      '[transcriptionRouter] Deepgram is deprecated for transcription; preferring Gemini',
-    )
-    if (input.hasGoogleKey) return { path: 'google' }
-    if (input.hasOpenRouterKey) return { path: 'openrouter' }
-    return { path: 'groq' }
   }
 
   if (input.voiceModelProvider === 'openai') {

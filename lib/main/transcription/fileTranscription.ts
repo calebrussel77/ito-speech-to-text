@@ -23,7 +23,7 @@ import {
 } from '../../transcription/speakerTranscript'
 import { contextGrabber } from '../context/ContextGrabber'
 import { prepareUploadAudio } from '../audio/transcodeForUpload'
-import type { SpeakerSegment } from './DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../../transcription/speakerTranscript'
 
 type FileProvider = 'openrouter' | 'google' | 'local' | 'openai'
 
@@ -327,7 +327,7 @@ export function chooseFileProvider(
   const chosen = advancedSettings.fileTranscriptionModelKey
     ? findModel(advancedSettings.fileTranscriptionModelKey)
     : undefined
-  if (chosen && chosen.provider !== 'deepgram') {
+  if (chosen) {
     const provider = chosen.provider as FileProvider
     if (provider === 'local') {
       if (!hasAnyTinyAsrPack()) {
@@ -343,11 +343,6 @@ export function chooseFileProvider(
       }
     }
     return { provider, model: chosen }
-  }
-  if (chosen?.provider === 'deepgram') {
-    console.warn(
-      '[fileTranscription] Deepgram is deprecated here; routing to Gemini/TinyASR priority instead.',
-    )
   }
 
   if (keys.openrouter) {

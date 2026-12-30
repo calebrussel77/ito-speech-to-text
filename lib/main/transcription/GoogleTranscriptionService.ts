@@ -1,5 +1,5 @@
 import { LocalTranscriptionError } from './LocalTranscriptionService'
-import type { SpeakerSegment } from './DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../../transcription/speakerTranscript'
 import { parseClock } from './clock'
 import {
   buildDialogueInstruction,

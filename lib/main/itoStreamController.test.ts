@@ -376,16 +376,6 @@ const mockProviderHealth = {
 }
 mock.module('./transcription/providerHealth', () => mockProviderHealth)
 
-const mockDeepgramService = {
-  transcribeAudio: mock(
-    (): Promise<{ text: string; segments: any[] }> =>
-      Promise.resolve({ text: 'deepgram transcript', segments: [] }),
-  ),
-}
-mock.module('./transcription/DeepgramTranscriptionService', () => ({
-  deepgramTranscriptionService: mockDeepgramService,
-}))
-
 const mockGoogleService = {
   transcribeAudio: mock(
     (): Promise<{ text: string; segments: any[] }> =>
@@ -499,7 +489,6 @@ describe('ItoStreamController (local)', () => {
 
     Object.values(mockOpenRouterService).forEach(fn => fn.mockClear())
     Object.values(mockProviderHealth).forEach(fn => fn.mockClear())
-    Object.values(mockDeepgramService).forEach(fn => fn.mockClear())
     Object.values(mockGoogleService).forEach(fn => fn.mockClear())
     mockProviderHealth.getRejectedKeyFailure.mockReturnValue(null)
     mockGetAdvancedSettings.mockClear()
@@ -511,10 +500,6 @@ describe('ItoStreamController (local)', () => {
     mockOpenRouterService.transcribeAudio.mockResolvedValue(
       'openrouter transcript',
     )
-    mockDeepgramService.transcribeAudio.mockResolvedValue({
-      text: 'deepgram transcript',
-      segments: [],
-    })
     mockGoogleService.transcribeAudio.mockResolvedValue({
       text: 'gemini transcript',
       segments: [],
@@ -758,7 +743,6 @@ describe('ItoStreamController (local)', () => {
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
     })
 
     test('past the file-path threshold, an OpenRouter voice model routes to Gemini instead', async () => {
@@ -777,7 +761,6 @@ describe('ItoStreamController (local)', () => {
         expect.objectContaining({ apiKey: 'AIza-test', model: 'gemini-3.7-flash' }),
       )
       expect(mockOpenRouterService.transcribeAudio).not.toHaveBeenCalled()
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
@@ -809,7 +792,6 @@ describe('ItoStreamController (local)', () => {
         expect.any(Buffer),
         expect.objectContaining({ diarize: true }),
       )
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(result.speakerSegments).toHaveLength(1)
     })
 
@@ -890,13 +872,12 @@ describe('ItoStreamController (local)', () => {
       const result = await controller.processLocalTranscription()
 
       expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockOpenRouterService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockLocalTranscriptionService.transcribeAudio).toHaveBeenCalled()
       expect(result.transcript).toBe('adjusted transcript')
     })
 
-    test('a recording too big for Groq with no Deepgram key is refused by name, WAV kept', async () => {
+    test('a recording too big for Groq with no Google key is refused by name, WAV kept', async () => {
       tooBigForGroqAudio()
       withOpenRouter()
 
@@ -913,7 +894,7 @@ describe('ItoStreamController (local)', () => {
 
       expect(caught).toMatchObject({ code: 'MODEL_ERROR' })
 
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
+      expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockOpenRouterService.transcribeAudio).not.toHaveBeenCalled()
       expect(
         mockLocalTranscriptionService.transcribeAudio,
@@ -1509,10 +1490,9 @@ describe('ItoStreamController (local)', () => {
       )
     })
 
-    test('leaves a WAV that still needs the file path in place when no Deepgram key exists', async () => {
+    test('leaves a WAV that still needs the file path in place when no Google key exists', async () => {
       mockPendingDictationStore.list.mockReturnValue(['C:/pending/big.wav'])
       tooBigForGroqWav()
-      // baseAdvancedSettings() carries no Deepgram key.
 
       const { ItoStreamController } = await import('./itoStreamController')
       const controller = new ItoStreamController()
@@ -1520,7 +1500,7 @@ describe('ItoStreamController (local)', () => {
       const recovered = await controller.flushPendingDictations()
 
       expect(recovered).toBe(0)
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
+      expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
@@ -1561,12 +1541,12 @@ describe('ItoStreamController (local)', () => {
     test('a short recovered WAV still routes to Groq', async () => {
       mockPendingDictationStore.list.mockReturnValue(['C:/pending/short.wav'])
       mockLocalAudioProcessor.getWavDurationMs.mockReturnValue(5_000)
-      // A Deepgram key is present so this pins that a short recovered WAV
+      // A Google key is present so this pins that a short recovered WAV
       // stays on Groq because of its duration, not merely because no key
       // was configured.
       mockGetAdvancedSettings.mockReturnValue({
         ...baseAdvancedSettings(),
-        deepgramApiKey: 'dg-test',
+        googleApiKey: 'AIza-test',
       } as any)
 
       const { ItoStreamController } = await import('./itoStreamController')
@@ -1578,7 +1558,7 @@ describe('ItoStreamController (local)', () => {
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).toHaveBeenCalledTimes(1)
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
+      expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
     })
 
     test('a truncated/unparseable recovered WAV does not throw and does not abort the remaining pending files', async () => {

@@ -18,7 +18,6 @@ interface AdvancedSettingsState {
   macosAccessibilityContextEnabled: boolean
   groqApiKey: string
   openRouterApiKey: string
-  deepgramApiKey: string
   googleApiKey: string
   openaiApiKey: string
   /** Défaut des modes créés ensuite. Le modèle utilisé est celui du mode. */
@@ -30,7 +29,6 @@ interface AdvancedSettingsState {
   setMacosAccessibilityContextEnabled: (enabled: boolean) => void
   setGroqApiKey: (apiKey: string) => void
   setOpenRouterApiKey: (apiKey: string) => void
-  setDeepgramApiKey: (apiKey: string) => void
   setGoogleApiKey: (apiKey: string) => void
   setOpenaiApiKey: (apiKey: string) => void
   setTextModelKey: (key: string) => void
@@ -73,11 +71,10 @@ const getInitialState = () => {
       storedAdvancedSettings.macosAccessibilityContextEnabled ?? false,
     groqApiKey: storedAdvancedSettings.groqApiKey || '',
     openRouterApiKey: storedAdvancedSettings.openRouterApiKey || '',
-    deepgramApiKey: storedAdvancedSettings.deepgramApiKey || '',
     googleApiKey: storedAdvancedSettings.googleApiKey || '',
     openaiApiKey: storedAdvancedSettings.openaiApiKey || '',
     textModelKey: storedAdvancedSettings.textModelKey ?? DEFAULT_TEXT_KEY,
-    // Pas de défaut : sans choix, l'import garde le chemin Deepgram d'origine.
+    // Pas de défaut : sans choix, l'import utilise la priorité Gemini / TinyASR.
     fileTranscriptionModelKey:
       storedAdvancedSettings.fileTranscriptionModelKey ?? '',
   }
@@ -136,13 +133,6 @@ export const useAdvancedSettingsStore = create<AdvancedSettingsState>(set => {
     setOpenRouterApiKey: (apiKey: string) => {
       set(() => {
         const partialState = { openRouterApiKey: apiKey }
-        syncToStore(partialState)
-        return partialState
-      })
-    },
-    setDeepgramApiKey: (apiKey: string) => {
-      set(() => {
-        const partialState = { deepgramApiKey: apiKey }
         syncToStore(partialState)
         return partialState
       })

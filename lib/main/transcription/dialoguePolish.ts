@@ -1,5 +1,5 @@
 import type { AdvancedSettings } from '../store'
-import type { SpeakerSegment } from './DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../../transcription/speakerTranscript'
 import { DEFAULT_TEXT_KEY, resolveModel } from '../../constants/modelCatalog'
 import { localTranscriptionService } from './LocalTranscriptionService'
 import {

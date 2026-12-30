@@ -19,7 +19,6 @@ export type CatalogProvider =
   | 'openrouter'
   | 'google'
   | 'openai'
-  | 'deepgram'
   | 'local'
 
 /** Display name of each provider, shared by every screen that names one. */
@@ -28,7 +27,6 @@ export const PROVIDER_LABELS: Record<CatalogProvider, string> = {
   openrouter: 'OpenRouter',
   google: 'Google',
   openai: 'OpenAI',
-  deepgram: 'Deepgram',
   local: 'Local',
 }
 
@@ -43,7 +41,6 @@ export type PinnedProvider = 'cerebras'
 export type ModelLab =
   | 'anthropic'
   | 'cerebras'
-  | 'deepgram'
   | 'google'
   | 'groq'
   | 'mistral'
@@ -241,25 +238,6 @@ export const VOICE_MODELS: CatalogModel[] = [
     speed: 2,
     accuracy: 2,
     note: 'Cheapest, weaker than Groq’s',
-  },
-  // Servi par Deepgram EN DIRECT, plus par OpenRouter : c'est la clé Deepgram
-  // qu'on colle, Deepgram qu'on paie, et son API accepte les octets bruts sans
-  // plafond de corps base64. Le slug garde le préfixe `deepgram/` — c'est la
-  // valeur `asrEngine` que l'historique stocke depuis toujours, et la retoucher
-  // casserait le badge des lignes existantes. Le nom envoyé sur le fil reste
-  // `nova-3`, écrit en dur dans les deux chemins qui l'appellent.
-  {
-    key: 'nova-3',
-    diarizes: true,
-    kind: 'voice',
-    label: 'Nova 3',
-    slug: 'deepgram/nova-3',
-    provider: 'deepgram',
-    lab: 'deepgram',
-    price: '$0.26 / h',
-    speed: 2,
-    accuracy: 2,
-    note: 'Long recordings and speakers',
   },
   // Le suffixe `-audio` n'est pas cosmétique : les mêmes Gemini existent déjà
   // plus bas en modèles TEXTE servis par OpenRouter, et une clé de catalogue
@@ -588,21 +566,19 @@ const BY_KEY = new Map(CATALOG.map(model => [model.key, model]))
 /**
  * Les modèles capables de transcrire un FICHIER importé.
  *
- * Les chemins Groq et OpenRouter envoient l'audio dans un corps JSON — en
- * multipart ou en base64 — ce qui les plafonne à quelques minutes. Deepgram
- * accepte les octets bruts, Gemini lit un fichier entier via son Files API,
- * et l'endpoint transcription d'OpenAI prend un fichier jusqu'à 25 Mo.
+ * Gemini lit un fichier entier (via Google direct ou OpenRouter), TinyASR
+ * transcrit localement hors ligne (mono), et OpenAI accepte jusqu'à 25 Mo.
  */
 export const FILE_TRANSCRIPTION_KEYS = [
-  'nova-3',
+  'gemini-3-7-flash-openrouter-audio',
+  'gemini-2-5-flash-openrouter-audio',
+  'gemini-3-7-flash-audio',
+  'gemini-3-5-flash-lite-audio',
+  'tinyasr-local',
   'gpt-transcribe-openai',
   'gpt-4o-transcribe-diarize-openai',
   'gpt-4o-transcribe-openai',
   'gpt-4o-mini-transcribe-openai',
-  'gemini-3-7-flash-audio',
-  'gemini-3-5-flash-lite-audio',
-  'gemini-3-7-flash-openrouter-audio',
-  'gemini-2-5-flash-openrouter-audio',
 ] as const
 
 export const DEFAULT_SHORT_VOICE_KEY = 'whisper-large-v3'

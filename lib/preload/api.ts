@@ -256,11 +256,9 @@ const api = {
     ipcRenderer.invoke('test-openrouter-api-key', apiKey),
   testGoogleApiKey: (apiKey: string) =>
     ipcRenderer.invoke('test-google-api-key', apiKey),
-  testDeepgramApiKey: (apiKey: string) =>
-    ipcRenderer.invoke('test-deepgram-api-key', apiKey),
   testOpenaiApiKey: (apiKey: string) =>
     ipcRenderer.invoke('test-openai-api-key', apiKey),
-  getProviderFailure: (provider: 'openrouter' | 'deepgram') =>
+  getProviderFailure: (provider: 'openrouter' | 'google' | 'openai') =>
     ipcRenderer.invoke('get-provider-failure', provider),
 
   tinyasr: {

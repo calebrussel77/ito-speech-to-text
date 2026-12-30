@@ -24,7 +24,7 @@ const formatWhen = (iso: string) => {
 }
 
 type ProviderKeyRowProps = {
-  provider: 'groq' | 'openrouter' | 'deepgram' | 'google' | 'openai'
+  provider: 'groq' | 'openrouter' | 'google' | 'openai'
   name: string
   hint: string
   placeholder: string

@@ -23,7 +23,6 @@ const safeStorageApi: any = (electron as any).safeStorage
 export const ENCRYPTED_API_KEY_FIELDS = [
   'groqApiKey',
   'openRouterApiKey',
-  'deepgramApiKey',
   'googleApiKey',
   'openaiApiKey',
 ] as const
@@ -117,7 +116,6 @@ export interface AdvancedSettings {
   macosAccessibilityContextEnabled: boolean
   groqApiKey?: string
   openRouterApiKey?: string
-  deepgramApiKey?: string
   googleApiKey?: string
   openaiApiKey?: string
   /**
@@ -234,7 +232,6 @@ export const defaultValues: AppStore = {
     },
     groqApiKey: '',
     openRouterApiKey: '',
-    deepgramApiKey: '',
     googleApiKey: '',
     openaiApiKey: '',
     textModelKey: DEFAULT_TEXT_KEY,

@@ -122,14 +122,12 @@ mock.module('fs', () => ({
   statSync: () => ({ size: fileBytes.length }),
 }))
 
-let deepgramApiKey = 'dg-test'
 let googleApiKey = ''
 let openaiApiKey = ''
 let openRouterApiKey = ''
 let fileTranscriptionModelKey = ''
 mock.module('../store', () => ({
   getAdvancedSettings: () => ({
-    deepgramApiKey,
     googleApiKey,
     openaiApiKey,
     openRouterApiKey,
@@ -144,7 +142,6 @@ const { transcribeExistingFile } = await import('./fileTranscription')
 
 describe('transcribeExistingFile (Gemini-first, TinyASR local, no Deepgram)', () => {
   beforeEach(() => {
-    deepgramApiKey = 'dg-test'
     openRouterApiKey = 'or-test'
     googleApiKey = ''
     openaiApiKey = ''
@@ -161,7 +158,7 @@ describe('transcribeExistingFile (Gemini-first, TinyASR local, no Deepgram)', ()
     mockInferSpeakers.mockClear()
   })
 
-  test('defaults to Gemini via OpenRouter even when a Deepgram key exists', async () => {
+  test('defaults to Gemini via OpenRouter', async () => {
     const result = await transcribeExistingFile('C:/meeting.wav')
 
     expect(result.ok).toBe(true)
@@ -215,7 +212,7 @@ describe('transcribeExistingFile (Gemini-first, TinyASR local, no Deepgram)', ()
     expect(result.engine).toBe('gpt-transcribe')
   })
 
-  test('redirects deprecated Deepgram selection to Gemini priority', async () => {
+  test('falls back to Gemini priority when an unknown/legacy model key is set', async () => {
     fileTranscriptionModelKey = 'nova-3'
     const result = await transcribeExistingFile('C:/meeting.wav')
 

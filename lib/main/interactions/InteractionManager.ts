@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { BrowserWindow } from 'electron'
 import { timingCollector } from '../timing/TimingCollector'
 import type { AsrFallback } from '../itoStreamController'
-import type { SpeakerSegment } from '../transcription/DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../../transcription/speakerTranscript'
 
 /**
  * Proportion de mots différents entre deux textes, par sacs de mots

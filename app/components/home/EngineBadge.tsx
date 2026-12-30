@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { findModelBySlug } from '@/lib/constants/modelCatalog'
 import {
-  MODEL_LAB_ICONS,
   PROVIDER_ICONS,
+  MODEL_LAB_ICONS,
 } from '@/app/components/icons/modelLabIcons'
 import {
   Tooltip,
@@ -16,7 +16,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   cerebras: 'Cerebras',
   google: 'Google',
   openai: 'OpenAI',
-  deepgram: 'Deepgram',
   local: 'Local',
 }
 

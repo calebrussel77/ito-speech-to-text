@@ -20,12 +20,10 @@ export default function ModelsSettingsContent() {
   const {
     groqApiKey,
     openRouterApiKey,
-    deepgramApiKey,
     googleApiKey,
     openaiApiKey,
     setGroqApiKey,
     setOpenRouterApiKey,
-    setDeepgramApiKey,
     setGoogleApiKey,
     setOpenaiApiKey,
     textModelKey,
@@ -41,8 +39,6 @@ export default function ModelsSettingsContent() {
   // describes the key currently stored, so there is nothing to keep in sync.
   const [openRouterRejection, setOpenRouterRejection] =
     useState<KeyRejection | null>(null)
-  const [deepgramRejection, setDeepgramRejection] =
-    useState<KeyRejection | null>(null)
   useEffect(() => {
     window.api
       .getProviderFailure('openrouter')
@@ -50,12 +46,6 @@ export default function ModelsSettingsContent() {
         setOpenRouterRejection(failure ?? null),
       )
       .catch(() => setOpenRouterRejection(null))
-    window.api
-      .getProviderFailure('deepgram')
-      .then((failure: KeyRejection | null) =>
-        setDeepgramRejection(failure ?? null),
-      )
-      .catch(() => setDeepgramRejection(null))
   }, [])
 
   const availableProviders = new Set<string>()
@@ -63,7 +53,6 @@ export default function ModelsSettingsContent() {
   if (openRouterApiKey) availableProviders.add('openrouter')
   if (googleApiKey) availableProviders.add('google')
   if (openaiApiKey) availableProviders.add('openai')
-  if (deepgramApiKey) availableProviders.add('deepgram')
   if (hasLocalModel) availableProviders.add('local')
 
   return (
@@ -102,23 +91,6 @@ export default function ModelsSettingsContent() {
           }
           onSave={setOpenRouterApiKey}
           onTest={key => window.api.testOpenRouterApiKey(key)}
-        />
-        <ProviderKeyRow
-          provider="deepgram"
-          name="Deepgram"
-          hint="Long recordings and speaker separation — used by the Meeting mode"
-          placeholder="Token…"
-          consoleUrl="https://console.deepgram.com/"
-          storedKey={deepgramApiKey}
-          rejection={deepgramRejection}
-          expanded={expandedProvider === 'deepgram'}
-          onToggle={() =>
-            setExpandedProvider(
-              expandedProvider === 'deepgram' ? null : 'deepgram',
-            )
-          }
-          onSave={setDeepgramApiKey}
-          onTest={key => window.api.testDeepgramApiKey(key)}
         />
         <ProviderKeyRow
           provider="openai"

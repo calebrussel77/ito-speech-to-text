@@ -28,9 +28,7 @@ import { resolveModeOrActive } from './modes/activeMode'
 import { openRouterTranscriptionService } from './transcription/OpenRouterTranscriptionService'
 import { openaiTranscriptionService } from './transcription/OpenAITranscriptionService'
 import { googleTranscriptionService } from './transcription/GoogleTranscriptionService'
-import {
-  type SpeakerSegment,
-} from './transcription/DeepgramTranscriptionService'
+import type { SpeakerSegment } from '../transcription/speakerTranscript'
 import {
   chooseTranscriptionPath,
   type TranscriptionPath,
@@ -669,7 +667,6 @@ export class ItoStreamController {
       wavBytes: audio.length,
       identifySpeakers: mode.identifySpeakers,
       hasOpenRouterKey: !!advancedSettings.openRouterApiKey?.trim(),
-      hasDeepgramKey: !!advancedSettings.deepgramApiKey?.trim(),
       hasOpenAIKey: !!advancedSettings.openaiApiKey?.trim(),
       hasGoogleKey: !!advancedSettings.googleApiKey?.trim(),
       hasLocalModel,

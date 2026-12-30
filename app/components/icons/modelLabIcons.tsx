@@ -3,7 +3,6 @@ import type { ModelLab } from '@/lib/constants/modelCatalog'
 import CerebrasIcon from './CerebrasIcon'
 import ChatGPTIcon from './ChatGPTIcon'
 import ClaudeIcon from './ClaudeIcon'
-import DeepgramIcon from './DeepgramIcon'
 import GeminiIcon from './GeminiIcon'
 import GoogleIcon from './GoogleIcon'
 import GroqIcon from './GroqIcon'
@@ -24,7 +23,6 @@ export const MODEL_LAB_ICONS: Record<
 > = {
   anthropic: ClaudeIcon,
   cerebras: CerebrasIcon,
-  deepgram: DeepgramIcon,
   google: GeminiIcon,
   groq: GroqIcon,
   mistral: MistralIcon,
@@ -44,7 +42,6 @@ export const PROVIDER_ICONS: Record<
   | 'groq'
   | 'openrouter'
   | 'cerebras'
-  | 'deepgram'
   | 'google'
   | 'openai'
   | 'local',
@@ -53,7 +50,6 @@ export const PROVIDER_ICONS: Record<
   groq: GroqIcon,
   openrouter: OpenRouterIcon,
   cerebras: CerebrasIcon,
-  deepgram: DeepgramIcon,
   google: GoogleProviderIcon,
   openai: ChatGPTIcon,
   local: TinyAsrIcon,
