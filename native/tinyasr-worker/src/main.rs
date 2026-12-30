@@ -66,6 +66,14 @@ fn default_low_cpu() -> bool {
 }
 
 #[derive(Debug, Serialize)]
+struct WordOut {
+    word: String,
+    start: f32,
+    end: f32,
+    join: bool,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum OutEvent<'a> {
     Ready {
@@ -81,6 +89,7 @@ enum OutEvent<'a> {
     },
     Final {
         text: String,
+        words: Vec<WordOut>,
         finish_ms: u64,
         duration_ms: u64,
     },
@@ -107,6 +116,18 @@ fn emit_error(out: &mut impl Write, message: impl Into<String>) {
             message: message.into(),
         },
     );
+}
+
+fn words_out(words: &[Word]) -> Vec<WordOut> {
+    words
+        .iter()
+        .map(|w| WordOut {
+            word: w.text.clone(),
+            start: w.start,
+            end: w.end,
+            join: w.join,
+        })
+        .collect()
 }
 
 fn join_words(words: &[Word]) -> String {
@@ -486,12 +507,14 @@ fn drive_active(
                         let evs = session.finish();
                         handle_stream_events(evs, committed, out);
                         let text = join_words(committed);
+                        let words = words_out(committed);
                         let finish_ms = t0.elapsed().as_millis() as u64;
                         let duration_ms = (*samples as u64 * 1000) / u64::from(SAMPLE_RATE);
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
+                                words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -504,12 +527,14 @@ fn drive_active(
                             words.extend(piece);
                         }
                         let text = join_words(&words);
+                        let words = words_out(&words);
                         let finish_ms = t0.elapsed().as_millis() as u64;
                         let duration_ms = (*samples as u64 * 1000) / u64::from(SAMPLE_RATE);
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
+                                words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -596,6 +621,12 @@ mod tests {
             },
         ];
         assert_eq!(join_words(&words), "Hello, world");
+        let serialized = words_out(&words);
+        assert_eq!(serialized.len(), 3);
+        assert_eq!(serialized[0].word, "Hello");
+        assert!((serialized[2].start - 0.3).abs() < 1e-6);
+        assert!((serialized[2].end - 0.6).abs() < 1e-6);
+        assert!(serialized[1].join);
     }
 
     #[test]

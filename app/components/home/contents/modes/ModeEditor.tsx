@@ -503,7 +503,7 @@ export default function ModeEditor({
 
             <SettingsRow
               title="Identify speakers"
-              description="Separates who said what. Needs a Deepgram key and works best with Nova 3."
+              description="Separates who said what using Gemini (Google direct or OpenRouter)."
             >
               <Switch
                 checked={mode.identifySpeakers}

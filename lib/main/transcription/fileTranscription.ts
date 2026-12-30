@@ -1,8 +1,12 @@
 import fs from 'fs'
-import { deepgramTranscriptionService } from './DeepgramTranscriptionService'
 import { googleTranscriptionService } from './GoogleTranscriptionService'
 import { openaiTranscriptionService } from './OpenAITranscriptionService'
 import { openRouterAudioService } from './OpenRouterAudioService'
+import { transcribeFileWithTinyAsr } from './TinyAsrService'
+import {
+  hasAnyTinyAsrPack,
+  resolveTinyAsrPaths,
+} from './tinyAsrModelManager'
 import {
   inferSpeakersFromText,
   polishDialogue,
@@ -21,7 +25,7 @@ import { contextGrabber } from '../context/ContextGrabber'
 import { prepareUploadAudio } from '../audio/transcodeForUpload'
 import type { SpeakerSegment } from './DeepgramTranscriptionService'
 
-type FileProvider = 'deepgram' | 'openrouter' | 'google' | 'openai'
+type FileProvider = 'openrouter' | 'google' | 'local' | 'openai'
 
 /** Le modèle multimodal par défaut chez OpenRouter, quand aucun n'est choisi. */
 const DEFAULT_OPENROUTER_AUDIO_KEY = 'gemini-3-7-flash-openrouter-audio'
@@ -51,7 +55,7 @@ const DEFAULT_OPENROUTER_AUDIO_KEY = 'gemini-3-7-flash-openrouter-audio'
  * 2. le dictionnaire de l'utilisateur sert de vocabulaire au moteur ;
  * 3. les voix marginales (un « oui » de fond, un bruit de micro) sont
  *    rendues à leur voisin avant de compter les locuteurs ;
- * 4. un transcript d'ASR (Deepgram, OpenAI) est relu par le modèle texte,
+ * 4. un transcript d'ASR (OpenAI, TinyASR) est relu par le modèle texte,
  *    qui corrige les mots mal entendus, les noms et la ponctuation sans
  *    toucher au reste — un modèle multimodal (Gemini) l'a déjà fait en
  *    écoutant l'audio avec le même brief.
@@ -60,9 +64,9 @@ const DEFAULT_OPENROUTER_AUDIO_KEY = 'gemini-3-7-flash-openrouter-audio'
  * l'utilisateur, pas le traitement.
  *
  * Le fournisseur vient de Models → « Imported file transcription ». Sans
- * choix explicite : Deepgram si sa clé est là, sinon Gemini via OpenRouter,
- * sinon Google, sinon OpenAI — dans l'ordre de ce que l'utilisateur a le
- * plus probablement configuré.
+ * choix explicite : Gemini via OpenRouter, sinon Gemini via Google, sinon
+ * TinyASR en local (offline, mono), sinon OpenAI (`gpt-transcribe`). Deepgram
+ * n'est plus priorisé pour la diarisation.
  */
 export type FileTranscriptionOptions = {
   /** Réglages qui priment sur ceux d'Ito : clés API, modèle fichier. */
@@ -114,7 +118,10 @@ export async function transcribeExistingFile(
     // appel de prospection autant que pour une dictée.
     const { vocabularyWords } = await contextGrabber.getVocabulary()
 
-    const upload = await prepareUploadAudio(filePath, original)
+    const upload =
+      provider === 'local'
+        ? { bytes: original, contentType: 'audio/wav', fileName: filePath, transcoded: false }
+        : await prepareUploadAudio(filePath, original)
     if (upload.transcoded) {
       console.log(
         `[fileTranscription] ${upload.fileName}: ${original.length} -> ${upload.bytes.length} bytes before upload`,
@@ -124,53 +131,59 @@ export async function transcribeExistingFile(
 
     const asrStartedAt = performance.now()
     const { text, segments: rawSegments } =
-      provider === 'google'
-        ? await googleTranscriptionService.transcribeAudio(upload.bytes, {
-            apiKey: advancedSettings.googleApiKey!,
-            model: model!.slug,
-            language,
-            diarize: true,
-            contentType: upload.contentType,
-            displayName: upload.fileName,
-            vocabulary: vocabularyWords,
-            thinking: 'low',
-          })
-        : provider === 'openrouter'
-          ? await openRouterAudioService.transcribeAudio(upload.bytes, {
-              apiKey: advancedSettings.openRouterApiKey!,
+      provider === 'local'
+        ? await (async () => {
+            const paths = resolveTinyAsrPaths(activeMode.language)
+            if (!paths) {
+              throw new Error(
+                'TinyASR model pack not installed. Download it in Settings › Models.',
+              )
+            }
+            const res = await transcribeFileWithTinyAsr(filePath, {
+              paths,
+              hotwords: vocabularyWords,
+              shutdownAfter: options.history === false,
+            })
+            return { text: res.text, segments: [] as SpeakerSegment[] }
+          })()
+        : provider === 'google'
+          ? await googleTranscriptionService.transcribeAudio(upload.bytes, {
+              apiKey: advancedSettings.googleApiKey!,
               model: model!.slug,
               language,
+              diarize: true,
+              contentType: upload.contentType,
+              displayName: upload.fileName,
               vocabulary: vocabularyWords,
-              format: audioFormat,
+              thinking: 'low',
             })
-          : provider === 'openai'
-            ? await openaiTranscriptionService.transcribeAudio(upload.bytes, {
+          : provider === 'openrouter'
+            ? await openRouterAudioService.transcribeAudio(upload.bytes, {
+                apiKey: advancedSettings.openRouterApiKey!,
+                model: model!.slug,
+                language,
+                vocabulary: vocabularyWords,
+                format: audioFormat,
+              })
+            : await openaiTranscriptionService.transcribeAudio(upload.bytes, {
                 apiKey: advancedSettings.openaiApiKey!,
                 model: model!.slug,
                 language,
-                diarize: true,
+                diarize: false,
                 contentType: upload.contentType,
                 fileName: upload.fileName,
                 vocabulary: vocabularyWords,
               })
-            : await deepgramTranscriptionService.transcribeAudio(upload.bytes, {
-                apiKey: advancedSettings.deepgramApiKey!,
-                model: 'nova-3',
-                language,
-                diarize: true,
-                contentType: upload.contentType,
-              })
     const asrMs = Math.round(performance.now() - asrStartedAt)
 
-    // Un ASR qui diarise (Deepgram, OpenAI) coupe volontiers une voix en
-    // deux ou attribue un « oui » de fond à un tiers ; un modèle multimodal
-    // étiquette un bruit de micro comme une personne. Ces miettes sont
-    // rendues au locuteur voisin avant de compter les voix.
+    // Un ASR (OpenAI, TinyASR) ne diarise pas : si la transcription est longue,
+    // le modèle texte peut structurer en dialogue. Gemini écoute et sépare
+    // directement les locuteurs ; on nettoie seulement les miettes vocales.
     let segments = collapseMinorSpeakers(rawSegments ?? [])
-    const heardOnly = provider === 'deepgram' || provider === 'openai'
+    const heardOnly = provider === 'openai' || provider === 'local'
     const polishStartedAt = performance.now()
 
-    // Le moteur n'a pas séparé les voix (gpt-transcribe, Whisper, ou une
+    // Le moteur n'a pas séparé les voix (gpt-transcribe, TinyASR, ou une
     // diarisation qui n'a rien trouvé) : le modèle texte relit le transcript
     // à plat et le structure en dialogue s'il reconnaît une conversation —
     // en corrigeant les mots mal entendus au passage.
@@ -296,14 +309,12 @@ export async function transcribeExistingFile(
 export function chooseFileProvider(
   advancedSettings: AdvancedSettings,
 ): { provider: FileProvider; model?: CatalogModel } | { error: string } {
-  const keys: Record<FileProvider, string | undefined> = {
-    deepgram: advancedSettings.deepgramApiKey?.trim(),
+  const keys: Record<Exclude<FileProvider, 'local'>, string | undefined> = {
     openrouter: advancedSettings.openRouterApiKey?.trim(),
     google: advancedSettings.googleApiKey?.trim(),
     openai: advancedSettings.openaiApiKey?.trim(),
   }
-  const keyLabel: Record<FileProvider, string> = {
-    deepgram: 'Deepgram',
+  const keyLabel: Record<Exclude<FileProvider, 'local'>, string> = {
     openrouter: 'OpenRouter',
     google: 'Google',
     openai: 'OpenAI',
@@ -311,12 +322,21 @@ export function chooseFileProvider(
 
   // `findModel` rend `undefined` sur une clé disparue du catalogue : on
   // retombe alors sur le choix automatique plutôt que de refuser un fichier
-  // à cause d'un réglage périmé.
+  // à cause d'un réglage périmé. Deepgram n'est plus utilisé : on retombe sur
+  // Gemini en priorité.
   const chosen = advancedSettings.fileTranscriptionModelKey
     ? findModel(advancedSettings.fileTranscriptionModelKey)
     : undefined
-  if (chosen) {
+  if (chosen && chosen.provider !== 'deepgram') {
     const provider = chosen.provider as FileProvider
+    if (provider === 'local') {
+      if (!hasAnyTinyAsrPack()) {
+        return {
+          error: `${chosen.label} needs a downloaded TinyASR pack. Download one in Models.`,
+        }
+      }
+      return { provider: 'local', model: chosen }
+    }
     if (!keys[provider]) {
       return {
         error: `${chosen.label} needs a${provider === 'openai' || provider === 'openrouter' ? 'n' : ''} ${keyLabel[provider]} API key. Add one in Models.`,
@@ -324,8 +344,12 @@ export function chooseFileProvider(
     }
     return { provider, model: chosen }
   }
+  if (chosen?.provider === 'deepgram') {
+    console.warn(
+      '[fileTranscription] Deepgram is deprecated here; routing to Gemini/TinyASR priority instead.',
+    )
+  }
 
-  if (keys.deepgram) return { provider: 'deepgram' }
   if (keys.openrouter) {
     return {
       provider: 'openrouter',
@@ -335,15 +359,18 @@ export function chooseFileProvider(
   if (keys.google) {
     return { provider: 'google', model: findModel('gemini-3-7-flash-audio') }
   }
+  if (hasAnyTinyAsrPack()) {
+    return { provider: 'local', model: findModel('tinyasr-local') }
+  }
   if (keys.openai) {
     return {
       provider: 'openai',
-      model: findModel('gpt-4o-transcribe-diarize-openai'),
+      model: findModel('gpt-transcribe-openai'),
     }
   }
   return {
     error:
-      'Transcribing an imported file needs a Deepgram, OpenRouter, Google or OpenAI API key. Add one in Models.',
+      'Transcribing an imported file needs an OpenRouter (Gemini), Google (Gemini), OpenAI API key, or a local TinyASR pack. Add one in Models.',
   }
 }
 
@@ -354,7 +381,7 @@ export function chooseFileProvider(
  * même modèle servi par Google directement.
  */
 function engineName(provider: FileProvider, model?: CatalogModel): string {
-  if (provider === 'deepgram') return 'deepgram/nova-3'
+  if (provider === 'local') return model?.slug ?? 'tinyasr/batch'
   if (provider === 'google') return `google/${model?.slug}`
   if (provider === 'openrouter') return `openrouter/${model?.slug}`
   return model?.slug ?? 'openai'

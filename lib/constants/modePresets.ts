@@ -133,7 +133,7 @@ You never invent contributions, decisions or names that are not in the transcrip
 
 ${LANGUAGE_CLAUSE}`,
     language: 'fr',
-    voiceModelKey: 'nova-3',
+    voiceModelKey: 'gemini-3-7-flash-audio',
     textModelKey: 'gpt-5-6-luna',
     useLlm: true,
     contextApplication: false,
@@ -271,11 +271,9 @@ ${LANGUAGE_CLAUSE}`,
  * Ce qui est semé au premier lancement. Volontairement distinct de
  * `MODE_PRESETS` : un gabarit peut être proposé sans être imposé.
  *
- * `meeting` y figure depuis que le chemin Deepgram par upload de fichier
- * existe : c'est ce qui manquait pour la diarisation, et le WER mesuré par
- * `nova-3` chez Deepgram n'a plus rien à voir avec les 10,6 % constatés via
- * OpenRouter. Les installations qui ont déjà consommé le premier seed sont
- * rattrapées séparément par `seedMeetingMode` (`lib/main/modes/modeSeeder.ts`).
+ * `meeting` y figure avec Gemini pour la diarisation multi-locuteurs. Les
+ * installations qui ont déjà consommé le premier seed sont rattrapées
+ * séparément par `seedMeetingMode` (`lib/main/modes/modeSeeder.ts`).
  */
 export const SEEDED_PRESET_KEYS = [
   'voice-to-text',

@@ -167,7 +167,7 @@ export default function ModelsSettingsContent() {
 
         <SettingsRow
           title="Imported file transcription"
-          description="Used by “Transcribe a file”. That path has no mode, so it has its own model. Default picks the first provider with a key: Deepgram, then Gemini via OpenRouter, then Google, then OpenAI. A model that cannot separate voices gets its speakers inferred from the text by the text model."
+          description="Used by “Transcribe a file”. That path has no mode, so it has its own model. Default picks Gemini via OpenRouter, then Gemini via Google, then local TinyASR (offline mono), then OpenAI (gpt-transcribe). A model that cannot separate voices gets its speakers inferred from the text by the text model."
         >
           <ModelSelect
             kind="voice"

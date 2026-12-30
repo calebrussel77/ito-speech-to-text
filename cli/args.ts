@@ -30,8 +30,10 @@ Options:
   --recursive        Also look into sub-folders
   --force            Transcribe again even when a transcript exists
   --model <key>      Model key from Ito's catalog (default: the "Imported file
-                     transcription" setting in Ito). Examples: nova-3,
-                     gemini-3-7-flash-openrouter-audio, gpt-transcribe-openai
+                     transcription" setting in Ito). Examples:
+                     gemini-3-7-flash-openrouter-audio (default, diarization),
+                     gemini-3-7-flash-audio, tinyasr-local (offline mono),
+                     gpt-transcribe-openai
   --language <code>  Spoken language, e.g. fr, en (default: Ito's active mode)
   --parallel <n>     Recordings transcribed at once (default: 2)
   --json             Print a JSON report on stdout instead of the summary
@@ -40,8 +42,8 @@ Options:
   -h, --help         Show this help
 
 Environment:
-  ITO_OPENROUTER_API_KEY, ITO_DEEPGRAM_API_KEY, ITO_OPENAI_API_KEY,
-  ITO_GOOGLE_API_KEY, ITO_GROQ_API_KEY override the keys stored in Ito.
+  ITO_OPENROUTER_API_KEY, ITO_GOOGLE_API_KEY, ITO_OPENAI_API_KEY,
+  ITO_GROQ_API_KEY override the keys stored in Ito.
 
 Accepted formats: m4a, mp3, wav, ogg, opus, webm, mp4, aac, flac, wma, mkv
 (anything but wav needs ffmpeg on PATH).

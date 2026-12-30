@@ -24,9 +24,8 @@ export type RecordingReport = {
 
 const API_KEY_ENV: [keyof AdvancedSettings, string][] = [
   ['openRouterApiKey', 'ITO_OPENROUTER_API_KEY'],
-  ['deepgramApiKey', 'ITO_DEEPGRAM_API_KEY'],
-  ['openaiApiKey', 'ITO_OPENAI_API_KEY'],
   ['googleApiKey', 'ITO_GOOGLE_API_KEY'],
+  ['openaiApiKey', 'ITO_OPENAI_API_KEY'],
   ['groqApiKey', 'ITO_GROQ_API_KEY'],
 ]
 

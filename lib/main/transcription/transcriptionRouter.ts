@@ -66,23 +66,31 @@ export function chooseTranscriptionPath(input: RouterInput): RouterDecision {
     return { path: 'groq' }
   }
 
-  // Seul Deepgram rend `words[].speaker` : un mode qui demande la diarisation
-  // n'a rien à faire sur les deux autres chemins, quelle que soit la durée.
+  // Priorité Gemini pour la diarisation et les longs enregistrements :
+  // Google en direct d'abord, puis OpenRouter Gemini si l'audio tient sous
+  // le plafond base64. Deepgram n'est plus priorisé.
   const wantsFilePath =
     input.durationMs >= FILE_PATH_THRESHOLD_MS ||
     input.wavBytes > transportCeiling(input.voiceModelProvider) ||
     input.identifySpeakers
 
-  if (wantsFilePath && input.hasDeepgramKey) {
-    return { path: 'deepgram' }
+  if (wantsFilePath && input.hasGoogleKey) {
+    return { path: 'google' }
   }
 
-  // Pas de clé Deepgram : on tente quand même le chemin court tant que la
-  // taille passe. Une dictée transcrite par un moteur imparfait vaut mieux
-  // qu'une dictée refusée.
+  if (
+    wantsFilePath &&
+    input.hasOpenRouterKey &&
+    input.wavBytes <= OPENROUTER_MAX_BYTES
+  ) {
+    return { path: 'openrouter' }
+  }
+
+  // Pas de clé Gemini disponible : on tente quand même Groq tant que la taille
+  // passe. Une dictée transcrite vaut mieux qu'une dictée refusée.
   if (wantsFilePath && input.wavBytes <= GROQ_MAX_BYTES) {
     console.warn(
-      '[transcriptionRouter] Long recording without a Deepgram key, falling back to Groq',
+      '[transcriptionRouter] Long/diarized recording without a Gemini key, falling back to Groq',
     )
     return { path: 'groq' }
   }
@@ -91,7 +99,7 @@ export function chooseTranscriptionPath(input: RouterInput): RouterDecision {
     return {
       path: null,
       reason:
-        'This recording is too long to transcribe without a Deepgram API key. Add one in Models.',
+        'This recording is too long to transcribe without a Google (Gemini) API key. Add one in Models.',
     }
   }
 
@@ -109,13 +117,12 @@ export function chooseTranscriptionPath(input: RouterInput): RouterDecision {
   }
 
   if (input.voiceModelProvider === 'deepgram') {
-    if (!input.hasDeepgramKey) {
-      console.warn(
-        '[transcriptionRouter] Deepgram model without a key, falling back to Groq',
-      )
-      return { path: 'groq' }
-    }
-    return { path: 'deepgram' }
+    console.warn(
+      '[transcriptionRouter] Deepgram is deprecated for transcription; preferring Gemini',
+    )
+    if (input.hasGoogleKey) return { path: 'google' }
+    if (input.hasOpenRouterKey) return { path: 'openrouter' }
+    return { path: 'groq' }
   }
 
   if (input.voiceModelProvider === 'openai') {

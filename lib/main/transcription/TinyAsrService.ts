@@ -482,3 +482,76 @@ export class TinyAsrService extends EventEmitter {
 }
 
 export const tinyAsrService = new TinyAsrService()
+
+/**
+ * Transcribes an audio/video file offline via `ffmpeg` -> `tinyasr-worker`
+ * streaming PCM chunks directly (bounded RAM even on multi-hour files).
+ */
+export async function transcribeFileWithTinyAsr(
+  filePath: string,
+  options: {
+    paths: TinyAsrResolvedPaths
+    hotwords?: string[]
+    beam?: number
+    threads?: number
+    shutdownAfter?: boolean
+  },
+): Promise<TinyAsrFinalResult> {
+  const service = options.shutdownAfter ? new TinyAsrService() : tinyAsrService
+  await service.startBatch({
+    paths: options.paths,
+    hotwords: options.hotwords,
+    beam: options.beam ?? 4,
+    threads: options.threads ?? 4,
+  })
+  const ff = spawn(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-i',
+      filePath,
+      '-vn',
+      '-ac',
+      '1',
+      '-ar',
+      '16000',
+      '-f',
+      's16le',
+      '-',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  let stderr = ''
+  ff.stderr.on('data', chunk => {
+    stderr += chunk.toString()
+  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let oddByte: Buffer | null = null
+      ff.stdout.on('data', (chunk: Buffer) => {
+        let data = oddByte ? Buffer.concat([oddByte, chunk]) : chunk
+        oddByte = null
+        if (data.length % 2 === 1) {
+          oddByte = data.subarray(data.length - 1)
+          data = data.subarray(0, data.length - 1)
+        }
+        if (data.length > 0) service.pushPcm(data)
+      })
+      ff.on('error', err => reject(new Error(`ffmpeg unavailable: ${err.message}`)))
+      ff.on('close', code => {
+        if (code !== 0) {
+          reject(new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(0, 300)}`))
+        } else {
+          resolve()
+        }
+      })
+    })
+    return await service.finish()
+  } catch (err) {
+    service.cancel()
+    throw err
+  } finally {
+    if (options.shutdownAfter) service.shutdown()
+  }
+}

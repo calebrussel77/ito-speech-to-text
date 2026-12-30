@@ -49,25 +49,25 @@ describe('chooseTranscriptionPath', () => {
   })
 
   test('a short dictation follows its model provider — one path each', () => {
-    // Nova 3 est servi par Deepgram, les GPT Transcribe par OpenAI, les Gemini
-    // par Google : le fournisseur du modèle choisi EST le chemin, dès lors que
-    // sa clé est là.
-    for (const provider of ['deepgram', 'openai', 'google'] as const) {
+    for (const provider of ['openai', 'google'] as const) {
       expect(
         chooseTranscriptionPath(input({ voiceModelProvider: provider })),
       ).toEqual({ path: provider })
     }
   })
 
-  test('a new-provider model without its key falls back to Groq', () => {
-    // Le sélecteur grise déjà ces modèles sans clé : y arriver quand même est
-    // un état transitoire (clé effacée après coup), pas un choix — la dictée
-    // vaut mieux qu'un refus.
+  test('a deprecated deepgram model redirects to Gemini first', () => {
+    expect(
+      chooseTranscriptionPath(input({ voiceModelProvider: 'deepgram' })),
+    ).toEqual({ path: 'google' })
     expect(
       chooseTranscriptionPath(
-        input({ voiceModelProvider: 'deepgram', hasDeepgramKey: false }),
+        input({ voiceModelProvider: 'deepgram', hasGoogleKey: false }),
       ),
-    ).toEqual({ path: 'groq' })
+    ).toEqual({ path: 'openrouter' })
+  })
+
+  test('a new-provider model without its key falls back to Groq', () => {
     expect(
       chooseTranscriptionPath(
         input({ voiceModelProvider: 'openai', hasOpenAIKey: false }),
@@ -80,7 +80,7 @@ describe('chooseTranscriptionPath', () => {
     ).toEqual({ path: 'groq' })
   })
 
-  test('past the threshold, the file path wins whatever the model provider', () => {
+  test('past the threshold, Gemini (Google) wins whatever the model provider', () => {
     for (const provider of [
       'groq',
       'openrouter',
@@ -94,7 +94,7 @@ describe('chooseTranscriptionPath', () => {
             durationMs: FILE_PATH_THRESHOLD_MS,
           }),
         ),
-      ).toEqual({ path: 'deepgram' })
+      ).toEqual({ path: 'google' })
     }
   })
 
@@ -103,29 +103,31 @@ describe('chooseTranscriptionPath', () => {
     expect(FILE_PATH_THRESHOLD_MS).toBeLessThan(13 * 60 * 1000)
   })
 
-  test('a long recording without a Deepgram key still tries, as long as it fits', () => {
+  test('a long recording without Gemini keys still tries Groq as long as it fits', () => {
     expect(
       chooseTranscriptionPath(
         input({
           durationMs: 600_000,
           wavBytes: 19_000_000,
-          hasDeepgramKey: false,
+          hasGoogleKey: false,
+          hasOpenRouterKey: false,
         }),
       ),
     ).toEqual({ path: 'groq' })
   })
 
-  test('a long recording with neither a Deepgram key nor room in Groq is refused by name', () => {
+  test('a long recording with neither a Gemini key nor room in Groq is refused by name', () => {
     const result = chooseTranscriptionPath(
       input({
         durationMs: 3_600_000,
         wavBytes: 115_000_000,
-        hasDeepgramKey: false,
+        hasGoogleKey: false,
+        hasOpenRouterKey: false,
       }),
     )
 
     expect(result.path).toBeNull()
-    expect((result as any).reason).toContain('Deepgram')
+    expect((result as any).reason).toContain('Gemini')
   })
 
   test('an OpenRouter model without its key falls back to Groq', () => {
@@ -136,7 +138,7 @@ describe('chooseTranscriptionPath', () => {
     ).toEqual({ path: 'groq' })
   })
 
-  test('an OpenRouter recording too big for base64 goes to the file path', () => {
+  test('an OpenRouter recording too big for base64 goes to Google Gemini', () => {
     expect(
       chooseTranscriptionPath(
         input({
@@ -145,13 +147,10 @@ describe('chooseTranscriptionPath', () => {
           wavBytes: 10_000_000,
         }),
       ),
-    ).toEqual({ path: 'deepgram' })
+    ).toEqual({ path: 'google' })
   })
 
   test('the byte ceiling follows the provider, not the strictest of them', () => {
-    // 10 Mo dépasse le plafond base64 d'OpenRouter mais pas celui de Groq.
-    // Appliquer le mauvais ferait changer de moteur une dictée de 5 min sur un
-    // modèle Groq, en silence — contraire à D2 et D16.
     expect(
       chooseTranscriptionPath(
         input({
@@ -163,9 +162,7 @@ describe('chooseTranscriptionPath', () => {
     ).toEqual({ path: 'groq' })
   })
 
-  test('a mode that identifies speakers always takes the file path', () => {
-    // Deepgram est le seul chemin qui rend words[].speaker : une réunion de
-    // deux minutes doit y aller quand même, sinon la vue Speakers est vide.
+  test('a mode that identifies speakers always prioritizes Gemini (Google then OpenRouter)', () => {
     expect(
       chooseTranscriptionPath(
         input({
@@ -174,17 +171,28 @@ describe('chooseTranscriptionPath', () => {
           identifySpeakers: true,
         }),
       ),
-    ).toEqual({ path: 'deepgram' })
-  })
-
-  test('speaker identification without a Deepgram key degrades instead of failing', () => {
+    ).toEqual({ path: 'google' })
     expect(
       chooseTranscriptionPath(
         input({
           durationMs: 120_000,
           wavBytes: 3_800_000,
           identifySpeakers: true,
-          hasDeepgramKey: false,
+          hasGoogleKey: false,
+        }),
+      ),
+    ).toEqual({ path: 'openrouter' })
+  })
+
+  test('speaker identification without Gemini keys degrades to Groq instead of failing', () => {
+    expect(
+      chooseTranscriptionPath(
+        input({
+          durationMs: 120_000,
+          wavBytes: 3_800_000,
+          identifySpeakers: true,
+          hasGoogleKey: false,
+          hasOpenRouterKey: false,
         }),
       ),
     ).toEqual({ path: 'groq' })

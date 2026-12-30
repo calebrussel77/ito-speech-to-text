@@ -28,7 +28,7 @@ Done when every recording the user pointed at has a transcript that you have rea
 `ito-transcribe --help` lists everything. The ones that change a run:
 
 - `--force` when the user wants a recording transcribed again (for example after changing the model).
-- `--model <key>` to pick an engine for this run, e.g. `nova-3` (Deepgram, fastest), `gemini-3-7-flash-openrouter-audio` (default when set in Ito, best on dialogue), `gpt-transcribe-openai`.
+- `--model <key>` to pick an engine for this run, e.g. `gemini-3-7-flash-openrouter-audio` (default, best for multi-speaker dialogue), `gemini-3-7-flash-audio` (direct Google), `tinyasr-local` (offline, free, mono recordings), `gpt-transcribe-openai`.
 - `--language en` when the recording is not in the user's usual language.
 - `--out <dir>` to collect transcripts in one folder instead of next to each recording.
 - `--no-history` to keep a run out of the Ito app's history.
@@ -36,5 +36,5 @@ Done when every recording the user pointed at has a transcript that you have rea
 ## Gotchas
 
 - Anything but WAV needs `ffmpeg` on PATH; the error names it when missing.
-- API keys come from the Ito app (Settings › Models). If unlocking them fails, `ITO_OPENROUTER_API_KEY`, `ITO_DEEPGRAM_API_KEY`, `ITO_OPENAI_API_KEY` override.
+- API keys come from the Ito app (Settings › Models). If unlocking them fails, `ITO_OPENROUTER_API_KEY`, `ITO_GOOGLE_API_KEY`, `ITO_OPENAI_API_KEY` override. For mono offline transcription with `tinyasr-local`, no API key is needed.
 - The transcript's `Recorded` time is the file's modification time, which is the end of the recording.

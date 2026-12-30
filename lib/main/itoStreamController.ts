@@ -29,7 +29,6 @@ import { openRouterTranscriptionService } from './transcription/OpenRouterTransc
 import { openaiTranscriptionService } from './transcription/OpenAITranscriptionService'
 import { googleTranscriptionService } from './transcription/GoogleTranscriptionService'
 import {
-  deepgramTranscriptionService,
   type SpeakerSegment,
 } from './transcription/DeepgramTranscriptionService'
 import {
@@ -790,15 +789,21 @@ export class ItoStreamController {
       }
 
       const provider: Provider = path
-      const model = path === 'deepgram' ? 'deepgram/nova-3' : voiceModel.slug
+      const model =
+        path === 'google'
+          ? voiceModel.provider === 'google'
+            ? voiceModel.slug
+            : 'gemini-3.7-flash'
+          : path === 'openrouter' &&
+              (mode.identifySpeakers || voiceModel.provider !== 'openrouter')
+            ? 'google/gemini-3.7-flash'
+            : voiceModel.slug
       const apiKey =
-        (path === 'deepgram'
-          ? advancedSettings.deepgramApiKey
-          : path === 'openrouter'
-            ? advancedSettings.openRouterApiKey
-            : path === 'openai'
-              ? advancedSettings.openaiApiKey
-              : advancedSettings.googleApiKey) || ''
+        (path === 'openrouter'
+          ? advancedSettings.openRouterApiKey
+          : path === 'openai'
+            ? advancedSettings.openaiApiKey
+            : advancedSettings.googleApiKey) || ''
 
       const rejected = getRejectedKeyFailure(provider, apiKey)
       if (rejected) {
@@ -818,21 +823,24 @@ export class ItoStreamController {
           `${provider} (${model})`,
           preciseRetry,
           async () => {
-            if (path === 'deepgram') {
-              const result = await deepgramTranscriptionService.transcribeAudio(
-                audio.bytes,
-                {
-                  apiKey,
-                  model: 'nova-3',
-                  language: languageHint,
-                  diarize: mode.identifySpeakers,
-                  contentType: audio.contentType,
-                },
-              )
-              speakerSegments = result.segments
-              return result.text
-            }
             if (path === 'openrouter') {
+              if (mode.identifySpeakers || model.startsWith('google/gemini-')) {
+                const { openRouterAudioService } = await import(
+                  './transcription/OpenRouterAudioService'
+                )
+                const result = await openRouterAudioService.transcribeAudio(
+                  audio.bytes,
+                  {
+                    apiKey,
+                    model,
+                    language: languageHint,
+                    vocabulary: context.vocabularyWords,
+                    format: audio.format === 'wav' ? 'wav' : 'mp3',
+                  },
+                )
+                speakerSegments = result.segments
+                return result.text
+              }
               return openRouterTranscriptionService.transcribeAudio(
                 audio.bytes,
                 {
@@ -864,9 +872,12 @@ export class ItoStreamController {
                 apiKey,
                 model,
                 language: languageHint,
+                diarize: mode.identifySpeakers,
                 contentType: audio.contentType,
+                vocabulary: context.vocabularyWords,
               },
             )
+            speakerSegments = result.segments
             return result.text
           },
         )

@@ -386,6 +386,16 @@ mock.module('./transcription/DeepgramTranscriptionService', () => ({
   deepgramTranscriptionService: mockDeepgramService,
 }))
 
+const mockGoogleService = {
+  transcribeAudio: mock(
+    (): Promise<{ text: string; segments: any[] }> =>
+      Promise.resolve({ text: 'gemini transcript', segments: [] }),
+  ),
+}
+mock.module('./transcription/GoogleTranscriptionService', () => ({
+  googleTranscriptionService: mockGoogleService,
+}))
+
 const baseAdvancedSettings = () => ({
   llm: {
     asrModel: 'whisper',
@@ -490,6 +500,7 @@ describe('ItoStreamController (local)', () => {
     Object.values(mockOpenRouterService).forEach(fn => fn.mockClear())
     Object.values(mockProviderHealth).forEach(fn => fn.mockClear())
     Object.values(mockDeepgramService).forEach(fn => fn.mockClear())
+    Object.values(mockGoogleService).forEach(fn => fn.mockClear())
     mockProviderHealth.getRejectedKeyFailure.mockReturnValue(null)
     mockGetAdvancedSettings.mockClear()
 
@@ -502,6 +513,10 @@ describe('ItoStreamController (local)', () => {
     )
     mockDeepgramService.transcribeAudio.mockResolvedValue({
       text: 'deepgram transcript',
+      segments: [],
+    })
+    mockGoogleService.transcribeAudio.mockResolvedValue({
+      text: 'gemini transcript',
       segments: [],
     })
     mockPendingDictationStore.save.mockReturnValue('C:/pending/dictation-1.wav')
@@ -687,10 +702,10 @@ describe('ItoStreamController (local)', () => {
         ...overrides,
       } as any)
 
-    const withDeepgram = (overrides: Record<string, unknown> = {}) =>
+    const withGoogle = (overrides: Record<string, unknown> = {}) =>
       mockGetAdvancedSettings.mockReturnValue({
         ...baseAdvancedSettings(),
-        deepgramApiKey: 'dg-test',
+        googleApiKey: 'AIza-test',
         ...overrides,
       } as any)
 
@@ -746,33 +761,34 @@ describe('ItoStreamController (local)', () => {
       expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
     })
 
-    test('past the file-path threshold, an OpenRouter voice model routes to Deepgram instead', async () => {
+    test('past the file-path threshold, an OpenRouter voice model routes to Gemini instead', async () => {
       veryLongAudio()
       withOpenRouter()
-      withDeepgram({ openRouterApiKey: 'sk-or-test' })
+      withGoogle({ openRouterApiKey: 'sk-or-test' })
 
       const { ItoStreamController } = await import('./itoStreamController')
       const controller = new ItoStreamController()
       await controller.initialize(openRouterMode())
       const result = await controller.processLocalTranscription()
 
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledTimes(1)
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledWith(
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledTimes(1)
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledWith(
         expect.any(Buffer),
-        expect.objectContaining({ apiKey: 'dg-test', model: 'nova-3' }),
+        expect.objectContaining({ apiKey: 'AIza-test', model: 'gemini-3.7-flash' }),
       )
       expect(mockOpenRouterService.transcribeAudio).not.toHaveBeenCalled()
+      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
-      expect(result.asrEngine).toBe('deepgram/nova-3')
+      expect(result.asrEngine).toBe('gemini-3.7-flash')
       expect(result.transcript).toBe('adjusted transcript')
     })
 
-    test('a mode that identifies speakers routes to Deepgram even on a short recording', async () => {
-      withDeepgram()
-      mockDeepgramService.transcribeAudio.mockResolvedValue({
-        text: 'deepgram transcript',
+    test('a mode that identifies speakers routes to Gemini even on a short recording', async () => {
+      withGoogle()
+      mockGoogleService.transcribeAudio.mockResolvedValue({
+        text: 'gemini transcript',
         segments: [
           {
             speaker: 0,
@@ -789,18 +805,19 @@ describe('ItoStreamController (local)', () => {
       await controller.initialize(testMode({ identifySpeakers: true }))
       const result = await controller.processLocalTranscription()
 
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledWith(
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledWith(
         expect.any(Buffer),
         expect.objectContaining({ diarize: true }),
       )
+      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(result.speakerSegments).toHaveLength(1)
     })
 
-    test('a Deepgram failure falls back to Groq and records why', async () => {
+    test('a Gemini failure falls back to Groq and records why', async () => {
       veryLongAudio()
-      withDeepgram()
-      mockDeepgramService.transcribeAudio.mockRejectedValue(
-        Object.assign(new Error('Deepgram rejected the API key'), {
+      withGoogle()
+      mockGoogleService.transcribeAudio.mockRejectedValue(
+        Object.assign(new Error('Google rejected the API key'), {
           code: 'INVALID_API_KEY',
         }),
       )
@@ -810,26 +827,26 @@ describe('ItoStreamController (local)', () => {
       await controller.initialize(testMode())
       const result = await controller.processLocalTranscription()
 
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledTimes(1)
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledTimes(1)
       expect(mockLocalTranscriptionService.transcribeAudio).toHaveBeenCalled()
       expect(result.asrFallback).toEqual({
-        from: 'deepgram/nova-3',
+        from: 'gemini-3.7-flash',
         code: 'INVALID_API_KEY',
-        message: 'Deepgram rejected the API key',
+        message: 'Google rejected the API key',
       })
       expect(mockPendingDictationStore.delete).toHaveBeenCalled()
       expect(mockProviderHealth.recordProviderFailure).toHaveBeenCalledWith({
-        provider: 'deepgram',
+        provider: 'google',
         code: 'INVALID_API_KEY',
-        message: 'Deepgram rejected the API key',
-        model: 'deepgram/nova-3',
-        apiKey: 'dg-test',
+        message: 'Google rejected the API key',
+        model: 'gemini-3.7-flash',
+        apiKey: 'AIza-test',
       })
     })
 
-    test('a successful Deepgram call clears any recorded failure', async () => {
+    test('a successful Gemini call clears any recorded failure', async () => {
       veryLongAudio()
-      withDeepgram()
+      withGoogle()
 
       const { ItoStreamController } = await import('./itoStreamController')
       const controller = new ItoStreamController()
@@ -837,18 +854,18 @@ describe('ItoStreamController (local)', () => {
       const result = await controller.processLocalTranscription()
 
       expect(mockProviderHealth.clearProviderFailure).toHaveBeenCalledWith(
-        'deepgram',
+        'google',
       )
       expect(result.asrFallback).toBeUndefined()
     })
 
-    test('a Deepgram key already known to be refused skips the upload entirely', async () => {
+    test('a Google key already known to be refused skips the upload entirely', async () => {
       veryLongAudio()
-      withDeepgram()
+      withGoogle()
       mockProviderHealth.getRejectedKeyFailure.mockReturnValue({
         code: 'INVALID_API_KEY',
-        message: 'Deepgram rejected the API key',
-        model: 'deepgram/nova-3',
+        message: 'Google rejected the API key',
+        model: 'gemini-3.7-flash',
         at: '2026-08-14T17:40:25.431Z',
         keyFingerprint: 'abc123',
       })
@@ -858,22 +875,21 @@ describe('ItoStreamController (local)', () => {
       await controller.initialize(testMode())
       const result = await controller.processLocalTranscription()
 
-      expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
+      expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockLocalTranscriptionService.transcribeAudio).toHaveBeenCalled()
-      // The downgrade is still on the record, otherwise the history row would
-      // be indistinguishable from a dictation that was meant to run on Groq.
       expect(result.asrFallback?.code).toBe('INVALID_API_KEY')
     })
 
-    test('a long recording without a Deepgram key still reaches Groq, not OpenRouter', async () => {
+    test('a long recording without a Google key still reaches Groq, not OpenRouter', async () => {
       veryLongAudio()
-      withOpenRouter()
+      withOpenRouter({ openRouterApiKey: '' })
 
       const { ItoStreamController } = await import('./itoStreamController')
       const controller = new ItoStreamController()
       await controller.initialize(openRouterMode())
       const result = await controller.processLocalTranscription()
 
+      expect(mockGoogleService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockDeepgramService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockOpenRouterService.transcribeAudio).not.toHaveBeenCalled()
       expect(mockLocalTranscriptionService.transcribeAudio).toHaveBeenCalled()
@@ -1456,12 +1472,12 @@ describe('ItoStreamController (local)', () => {
         Buffer.alloc(GROQ_MAX_BYTES + 1),
       )
 
-    test('routes a recovered WAV that needs the file path through Deepgram once a key exists', async () => {
+    test('routes a recovered WAV that needs the file path through Gemini once a Google key exists', async () => {
       mockPendingDictationStore.list.mockReturnValue(['C:/pending/big.wav'])
       tooBigForGroqWav()
       mockGetAdvancedSettings.mockReturnValue({
         ...baseAdvancedSettings(),
-        deepgramApiKey: 'dg-test',
+        googleApiKey: 'AIza-test',
       } as any)
 
       const { ItoStreamController } = await import('./itoStreamController')
@@ -1470,16 +1486,14 @@ describe('ItoStreamController (local)', () => {
       const recovered = await controller.flushPendingDictations()
 
       expect(recovered).toBe(1)
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledTimes(1)
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledWith(
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledTimes(1)
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledWith(
         expect.any(Buffer),
-        expect.objectContaining({ apiKey: 'dg-test', model: 'nova-3' }),
+        expect.objectContaining({ apiKey: 'AIza-test', model: 'gemini-3.7-flash' }),
       )
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
-      // The recovered row goes through the mode's rewrite like a live
-      // dictation, and keeps the raw engine output next to it.
       expect(
         mockInteractionManager.createRecoveredInteraction,
       ).toHaveBeenCalledWith(
@@ -1487,8 +1501,8 @@ describe('ItoStreamController (local)', () => {
         16000,
         'C:/pending/big.wav',
         undefined,
-        'deepgram/nova-3',
-        expect.objectContaining({ rawTranscript: 'deepgram transcript' }),
+        'gemini-3.7-flash',
+        expect.objectContaining({ rawTranscript: 'gemini transcript' }),
       )
       expect(mockPendingDictationStore.delete).toHaveBeenCalledWith(
         'C:/pending/big.wav',
@@ -1522,17 +1536,14 @@ describe('ItoStreamController (local)', () => {
     // trip FILE_PATH_THRESHOLD_MS but still small enough for Groq's byte
     // ceiling was silently sent to Groq forever — exactly the transport the
     // router says not to trust with audio that long.
-    test('routes a recovered WAV whose duration crosses the threshold to Deepgram even though its bytes fit under Groq (the duration-triggered case)', async () => {
+    test('routes a recovered WAV whose duration crosses the threshold to Gemini even though its bytes fit under Groq (the duration-triggered case)', async () => {
       mockPendingDictationStore.list.mockReturnValue(['C:/pending/long.wav'])
-      // Bytes stay small (default mock read: Buffer.from('wav')), well under
-      // the Groq ceiling — only the recovered duration should trigger the
-      // file path here.
       mockLocalAudioProcessor.getWavDurationMs.mockReturnValue(
         FILE_PATH_THRESHOLD_MS,
       )
       mockGetAdvancedSettings.mockReturnValue({
         ...baseAdvancedSettings(),
-        deepgramApiKey: 'dg-test',
+        googleApiKey: 'AIza-test',
       } as any)
 
       const { ItoStreamController } = await import('./itoStreamController')
@@ -1541,7 +1552,7 @@ describe('ItoStreamController (local)', () => {
       const recovered = await controller.flushPendingDictations()
 
       expect(recovered).toBe(1)
-      expect(mockDeepgramService.transcribeAudio).toHaveBeenCalledTimes(1)
+      expect(mockGoogleService.transcribeAudio).toHaveBeenCalledTimes(1)
       expect(
         mockLocalTranscriptionService.transcribeAudio,
       ).not.toHaveBeenCalled()
