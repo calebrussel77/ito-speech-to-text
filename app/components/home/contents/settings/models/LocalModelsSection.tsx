@@ -111,7 +111,7 @@ export default function LocalModelsSection({
   return (
     <SettingsGroup
       title="Local models (TinyASR)"
-      description="Offline speech-to-text running on your CPU with zero API cost. Downloaded on demand — only one pack is kept in RAM at a time and unloaded after 5 min idle."
+      description="Language packs for offline CPU speech-to-text ($0/h). Download both packs and set a mode's language to Automatic for live FR/EN switching. Unloaded after 5 min idle."
     >
       <div className="divide-y divide-border/50">
         {packs.map(pack => {

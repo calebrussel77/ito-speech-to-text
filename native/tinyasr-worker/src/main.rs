@@ -8,13 +8,28 @@ use tinyasr::{Event, Files, Models, Options, Session, Transcription, Word};
 const MSG_TYPE_JSON: u8 = 1;
 const MSG_TYPE_AUDIO: u8 = 2;
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-const SAMPLE_RATE: u32 = 16_000;
+const SAMPLE_RATE: usize = 16_000;
+
+/// Merge speech ranges separated by less than 450 ms of silence (intra-sentence breath).
+const BATCH_MERGE_GAP_SAMPLES: usize = SAMPLE_RATE * 450 / 1000;
+/// Cap any single merged batch segment at 20 s to keep decoding latency bounded.
+const BATCH_MAX_SEG_SAMPLES: usize = SAMPLE_RATE * 20;
+/// Minimum audio before running fast LID on a live streaming sentence (~1.35 s).
+const STREAM_LID_TRIGGER_SAMPLES: usize = SAMPLE_RATE * 1350 / 1000;
+/// Maximum buffered audio per uncommitted sentence for potential language hot-swap (~4.5 s).
+const STREAM_LID_MAX_BUF_SAMPLES: usize = SAMPLE_RATE * 4500 / 1000;
+/// Minimum confidence to switch language mid-dictation in streaming mode.
+const STREAM_SWITCH_CONFIDENCE: f32 = 0.70;
+/// Minimum confidence to switch language between segments in batch mode.
+const BATCH_SWITCH_CONFIDENCE: f32 = 0.62;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Command {
     Load {
         model_path: String,
+        #[serde(default)]
+        secondary_model_path: Option<String>,
         vad_path: String,
         para_path: Option<String>,
         lid_path: Option<String>,
@@ -66,14 +81,6 @@ fn default_low_cpu() -> bool {
 }
 
 #[derive(Debug, Serialize)]
-struct WordOut {
-    word: String,
-    start: f32,
-    end: f32,
-    join: bool,
-}
-
-#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum OutEvent<'a> {
     Ready {
@@ -89,7 +96,6 @@ enum OutEvent<'a> {
     },
     Final {
         text: String,
-        words: Vec<WordOut>,
         finish_ms: u64,
         duration_ms: u64,
     },
@@ -118,18 +124,6 @@ fn emit_error(out: &mut impl Write, message: impl Into<String>) {
     );
 }
 
-fn words_out(words: &[Word]) -> Vec<WordOut> {
-    words
-        .iter()
-        .map(|w| WordOut {
-            word: w.text.clone(),
-            start: w.start,
-            end: w.end,
-            join: w.join,
-        })
-        .collect()
-}
-
 fn join_words(words: &[Word]) -> String {
     let mut out = String::new();
     for (i, w) in words.iter().enumerate() {
@@ -139,6 +133,17 @@ fn join_words(words: &[Word]) -> String {
         out.push_str(&w.text);
     }
     out
+}
+
+fn append_text_segment(acc: &mut String, segment: &str) {
+    let trimmed = segment.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !acc.is_empty() && !acc.ends_with('\n') && !trimmed.starts_with('\n') {
+        acc.push(' ');
+    }
+    acc.push_str(trimmed);
 }
 
 fn decode_pcm_i16_le(bytes: &[u8], dst: &mut Vec<f32>) {
@@ -171,6 +176,230 @@ fn read_frame(reader: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
     Ok(Some((msg_type, payload)))
 }
 
+/// Merge adjacent VAD speech ranges separated by brief pauses into sentence-sized
+/// chunks so each sentence can be classified and decoded in its own language.
+fn merge_speech_ranges(
+    ranges: &[(usize, usize)],
+    max_gap: usize,
+    max_len: usize,
+) -> Vec<(usize, usize)> {
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for &(s, e) in ranges {
+        if e <= s {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && s.saturating_sub(last.1) <= max_gap
+            && e.saturating_sub(last.0) <= max_len
+        {
+            last.1 = last.1.max(e);
+            continue;
+        }
+        merged.push((s, e));
+    }
+    merged
+}
+
+fn detect_segment_lang(
+    lid: &tinyasr::lid::Model,
+    pcm: &[f32],
+    candidates: &[&str],
+    fallback: &str,
+    min_confidence: f32,
+) -> (String, f32) {
+    let speech = lid.speech(pcm);
+    let audio = speech.as_deref().unwrap_or(pcm);
+    if audio.len() < SAMPLE_RATE / 4 {
+        return (fallback.to_string(), 0.0);
+    }
+    let probs = lid.predict_parallel(audio, tinyasr::lid::Mode::Fast);
+    let restricted = lid.restrict(&probs, candidates);
+    if let Some((lang, prob)) = lid.top(&restricted, 1).into_iter().next() {
+        if lang == fallback || prob >= min_confidence {
+            return (lang.to_string(), prob);
+        }
+        return (fallback.to_string(), prob);
+    }
+    (fallback.to_string(), 0.0)
+}
+
+struct LoadedState {
+    models: Models,
+    secondary: Option<Models>,
+    lid: Option<tinyasr::lid::Model>,
+    model_path: PathBuf,
+    secondary_model_path: Option<PathBuf>,
+}
+
+impl LoadedState {
+    fn all_langs(&self) -> Vec<&str> {
+        let mut langs = self.models.langs();
+        if let Some(sec) = &self.secondary {
+            for l in sec.langs() {
+                if !langs.contains(&l) {
+                    langs.push(l);
+                }
+            }
+        }
+        langs
+    }
+
+    fn model_for_lang(&self, lang: &str) -> &Models {
+        if self
+            .models
+            .langs()
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(lang))
+        {
+            return &self.models;
+        }
+        if let Some(sec) = &self.secondary
+            && sec.langs().iter().any(|l| l.eq_ignore_ascii_case(lang))
+        {
+            return sec;
+        }
+        &self.models
+    }
+
+    fn supports_bilingual(&self) -> bool {
+        self.secondary.is_some() && self.lid.is_some()
+    }
+
+    fn set_threads(&mut self, threads: usize) {
+        let t = threads.max(1);
+        self.models.set_threads(t);
+        if let Some(sec) = &mut self.secondary {
+            sec.set_threads(t);
+        }
+        if let Some(lid) = &mut self.lid {
+            lid.set_threads(t);
+        }
+    }
+}
+
+fn load_single_model(
+    model_path: &str,
+    vad_bytes: &[u8],
+    para_bytes: Option<&[u8]>,
+    threads: usize,
+) -> Result<Models, String> {
+    let asr_bytes = fs::read(model_path).map_err(|e| format!("read model: {e}"))?;
+    let mut models = Models::load(Files {
+        asr: &asr_bytes,
+        vad: vad_bytes,
+    })
+    .map_err(|e| format!("load model: {e}"))?;
+    if let Some(pb) = para_bytes {
+        models
+            .set_para(Some(pb))
+            .map_err(|e| format!("set_para: {e}"))?;
+    }
+    models.set_threads(threads.max(1));
+    Ok(models)
+}
+
+fn load_state(
+    model_path: &str,
+    secondary_model_path: Option<&str>,
+    vad_path: &str,
+    para_path: Option<&str>,
+    lid_path: Option<&str>,
+    threads: usize,
+) -> Result<(LoadedState, u64), String> {
+    let t0 = Instant::now();
+    let vad_bytes = fs::read(vad_path).map_err(|e| format!("read vad: {e}"))?;
+    let para_bytes = match para_path.filter(|s| !s.is_empty() && Path::new(s).exists()) {
+        Some(p) => Some(fs::read(p).map_err(|e| format!("read tinypar: {e}"))?),
+        None => None,
+    };
+
+    let models = load_single_model(model_path, &vad_bytes, para_bytes.as_deref(), threads)?;
+    let secondary_path = secondary_model_path
+        .filter(|s| !s.is_empty() && Path::new(s).exists())
+        .map(PathBuf::from);
+    let secondary = match &secondary_path {
+        Some(p) => Some(load_single_model(
+            &p.to_string_lossy(),
+            &vad_bytes,
+            para_bytes.as_deref(),
+            threads,
+        )?),
+        None => None,
+    };
+
+    let lid = if let Some(p) = lid_path.filter(|s| !s.is_empty() && Path::new(s).exists()) {
+        let lid_bytes = fs::read(p).map_err(|e| format!("read tinylid: {e}"))?;
+        let mut model = tinyasr::lid::Model::from_bytes(&lid_bytes)
+            .map_err(|e| format!("load tinylid: {e}"))?;
+        model
+            .set_vad(&vad_bytes)
+            .map_err(|e| format!("tinylid set_vad: {e}"))?;
+        model.set_threads(threads.max(1));
+        Some(model)
+    } else {
+        None
+    };
+
+    let load_ms = t0.elapsed().as_millis() as u64;
+    Ok((
+        LoadedState {
+            models,
+            secondary,
+            lid,
+            model_path: PathBuf::from(model_path),
+            secondary_model_path: secondary_path,
+        },
+        load_ms,
+    ))
+}
+
+fn create_session<'m>(
+    models: &'m Models,
+    lang: &str,
+    beam: usize,
+    low_cpu: bool,
+    hotwords: &[String],
+) -> Result<Session<'m>, String> {
+    let origin = Instant::now();
+    let clock = Box::new(move || origin.elapsed().as_secs_f64());
+    let mut session = Session::new(
+        models,
+        lang,
+        Options {
+            clock: Some(clock),
+            decode_rtf: 0.1,
+            beam: beam.max(1),
+            low_cpu,
+        },
+    )?;
+    if !hotwords.is_empty() {
+        let refs: Vec<&str> = hotwords.iter().map(String::as_str).collect();
+        session.set_context_phrases(&refs, 0.0);
+    }
+    Ok(session)
+}
+
+fn decode_batch_segment(
+    models: &Models,
+    lang: &str,
+    beam: usize,
+    hotwords: &[String],
+    pcm: &[f32],
+) -> Result<String, String> {
+    let mut tx = Transcription::new(models, lang, beam.max(1))?;
+    if !hotwords.is_empty() {
+        let refs: Vec<&str> = hotwords.iter().map(String::as_str).collect();
+        tx.set_context_phrases(&refs, 0.0);
+    }
+    tx.push(pcm);
+    tx.finish();
+    let mut words = Vec::new();
+    for piece in tx {
+        words.extend(piece);
+    }
+    Ok(join_words(&words))
+}
+
 enum ActiveMode<'m> {
     Stream {
         session: Box<Session<'m>>,
@@ -181,60 +410,24 @@ enum ActiveMode<'m> {
         tx: Box<Transcription<'m>>,
         samples: usize,
     },
-}
-
-struct LoadedState {
-    models: Models,
-    lid: Option<tinyasr::lid::Model>,
-    model_path: PathBuf,
-}
-
-fn load_state(
-    model_path: &str,
-    vad_path: &str,
-    para_path: Option<&str>,
-    lid_path: Option<&str>,
-    threads: usize,
-) -> Result<(LoadedState, u64), String> {
-    let t0 = Instant::now();
-    let asr_bytes = fs::read(model_path).map_err(|e| format!("read model: {e}"))?;
-    let vad_bytes = fs::read(vad_path).map_err(|e| format!("read vad: {e}"))?;
-    let mut models = Models::load(Files {
-        asr: &asr_bytes,
-        vad: &vad_bytes,
-    })
-    .map_err(|e| format!("load model: {e}"))?;
-
-    if let Some(p) = para_path.filter(|s| !s.is_empty() && Path::new(s).exists()) {
-        let para_bytes = fs::read(p).map_err(|e| format!("read tinypar: {e}"))?;
-        models
-            .set_para(Some(&para_bytes))
-            .map_err(|e| format!("set_para: {e}"))?;
-    }
-
-    models.set_threads(threads.max(1));
-
-    let lid = if let Some(p) = lid_path.filter(|s| !s.is_empty() && Path::new(s).exists()) {
-        let lid_bytes = fs::read(p).map_err(|e| format!("read tinylid: {e}"))?;
-        let mut model = tinyasr::lid::Model::from_bytes(&lid_bytes)
-            .map_err(|e| format!("load tinylid: {e}"))?;
-        model
-            .set_vad(&vad_bytes)
-            .map_err(|e| format!("tinylid set_vad: {e}"))?;
-        Some(model)
-    } else {
-        None
-    };
-
-    let load_ms = t0.elapsed().as_millis() as u64;
-    Ok((
-        LoadedState {
-            models,
-            lid,
-            model_path: PathBuf::from(model_path),
-        },
-        load_ms,
-    ))
+    BilingualBatch {
+        state: &'m LoadedState,
+        pcm: Vec<f32>,
+        beam: usize,
+        hotwords: Vec<String>,
+    },
+    BilingualStream {
+        state: &'m LoadedState,
+        session: Box<Session<'m>>,
+        active_lang: String,
+        committed_text: String,
+        sentence_pcm: Vec<f32>,
+        sentence_checked: bool,
+        beam: usize,
+        low_cpu: bool,
+        hotwords: Vec<String>,
+        samples: usize,
+    },
 }
 
 fn handle_stream_events(events: Vec<Event>, committed: &mut Vec<Word>, out: &mut impl Write) {
@@ -274,6 +467,55 @@ fn handle_stream_events(events: Vec<Event>, committed: &mut Vec<Word>, out: &mut
     }
 }
 
+fn handle_bilingual_stream_events(
+    events: Vec<Event>,
+    committed_text: &mut String,
+    sentence_pcm: &mut Vec<f32>,
+    sentence_checked: &mut bool,
+    out: &mut impl Write,
+) {
+    for ev in events {
+        match ev {
+            Event::Commit(ws) => {
+                if !ws.is_empty() {
+                    append_text_segment(committed_text, &join_words(&ws));
+                    sentence_pcm.clear();
+                    *sentence_checked = false;
+                    emit(
+                        out,
+                        &OutEvent::Commit {
+                            text: committed_text.clone(),
+                        },
+                    );
+                }
+            }
+            Event::Replace(ws) => {
+                if !ws.is_empty() {
+                    append_text_segment(committed_text, &join_words(&ws));
+                    sentence_pcm.clear();
+                    *sentence_checked = false;
+                    emit(
+                        out,
+                        &OutEvent::Commit {
+                            text: committed_text.clone(),
+                        },
+                    );
+                }
+            }
+            Event::Partial { open, tail } => {
+                emit(
+                    out,
+                    &OutEvent::Partial {
+                        open: join_words(&open),
+                        tail: join_words(&tail),
+                    },
+                );
+            }
+            Event::Eou { .. } => {}
+        }
+    }
+}
+
 fn run_loop(state: &mut Option<LoadedState>) {
     let stdin = io::stdin();
     let mut reader = io::BufReader::new(stdin.lock());
@@ -284,7 +526,6 @@ fn run_loop(state: &mut Option<LoadedState>) {
 
     while let Ok(Some((msg_type, payload))) = read_frame(&mut reader) {
         if msg_type != MSG_TYPE_JSON {
-            // Audio received while idle: ignore safely.
             continue;
         }
         let cmd: Command = match serde_json::from_slice(&payload) {
@@ -297,43 +538,48 @@ fn run_loop(state: &mut Option<LoadedState>) {
 
         match cmd {
             Command::Shutdown => return,
-            Command::Cancel | Command::Finish => {
-                // Idle no-op.
-            }
+            Command::Cancel | Command::Finish => {}
             Command::Load {
                 model_path,
+                secondary_model_path,
                 vad_path,
                 para_path,
                 lid_path,
                 threads,
             } => {
-                let already_loaded = state
-                    .as_ref()
-                    .is_some_and(|s| s.model_path == Path::new(&model_path));
+                let wanted_secondary = secondary_model_path
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && Path::new(s).exists())
+                    .map(PathBuf::from);
+                let already_loaded = state.as_ref().is_some_and(|s| {
+                    s.model_path == Path::new(&model_path)
+                        && s.secondary_model_path == wanted_secondary
+                });
                 if already_loaded {
                     if let Some(s) = state.as_mut() {
-                        s.models.set_threads(threads.max(1));
+                        s.set_threads(threads);
                         emit(
                             &mut out,
                             &OutEvent::Ready {
-                                langs: s.models.langs(),
+                                langs: s.all_langs(),
                                 load_ms: 0,
                             },
                         );
                     }
                     continue;
                 }
-                // Drop previous model before loading the next so RAM stays bounded.
+                // Drop previous models before loading new ones so RAM stays bounded.
                 *state = None;
                 match load_state(
                     &model_path,
+                    secondary_model_path.as_deref(),
                     &vad_path,
                     para_path.as_deref(),
                     lid_path.as_deref(),
                     threads,
                 ) {
                     Ok((loaded, load_ms)) => {
-                        let langs = loaded.models.langs();
+                        let langs = loaded.all_langs();
                         emit(&mut out, &OutEvent::Ready { langs, load_ms });
                         *state = Some(loaded);
                     }
@@ -393,29 +639,51 @@ fn run_loop(state: &mut Option<LoadedState>) {
                     emit_error(&mut out, "model not loaded");
                     continue;
                 };
-                s.models.set_threads(threads.max(1));
-                let origin = Instant::now();
-                let clock = Box::new(move || origin.elapsed().as_secs_f64());
-                let mut session = match Session::new(
-                    &s.models,
-                    &lang,
-                    Options {
-                        clock: Some(clock),
-                        decode_rtf: 0.1,
+                s.set_threads(threads);
+                let is_auto = lang.eq_ignore_ascii_case("auto");
+                if is_auto && s.supports_bilingual() {
+                    let initial_lang = "fr".to_string();
+                    let models = s.model_for_lang(&initial_lang);
+                    let session =
+                        match create_session(models, &initial_lang, beam, low_cpu, &hotwords) {
+                            Ok(sess) => sess,
+                            Err(err) => {
+                                emit_error(&mut out, err);
+                                continue;
+                            }
+                        };
+                    let mut active = ActiveMode::BilingualStream {
+                        state: s,
+                        session: Box::new(session),
+                        active_lang: initial_lang,
+                        committed_text: String::new(),
+                        sentence_pcm: Vec::new(),
+                        sentence_checked: false,
                         beam: beam.max(1),
                         low_cpu,
-                    },
-                ) {
+                        hotwords,
+                        samples: 0,
+                    };
+                    if drive_active(&mut active, &mut reader, &mut out, &mut pcm_buf) {
+                        return;
+                    }
+                    continue;
+                }
+
+                let resolved_lang = if is_auto {
+                    s.models.langs().first().copied().unwrap_or("fr")
+                } else {
+                    lang.as_str()
+                };
+                let models = s.model_for_lang(resolved_lang);
+                let session = match create_session(models, resolved_lang, beam, low_cpu, &hotwords)
+                {
                     Ok(sess) => sess,
                     Err(err) => {
                         emit_error(&mut out, err);
                         continue;
                     }
                 };
-                if !hotwords.is_empty() {
-                    let refs: Vec<&str> = hotwords.iter().map(String::as_str).collect();
-                    session.set_context_phrases(&refs, 0.0);
-                }
                 let mut active = ActiveMode::Stream {
                     session: Box::new(session),
                     committed: Vec::new(),
@@ -435,8 +703,28 @@ fn run_loop(state: &mut Option<LoadedState>) {
                     emit_error(&mut out, "model not loaded");
                     continue;
                 };
-                s.models.set_threads(threads.max(1));
-                let mut tx = match Transcription::new(&s.models, &lang, beam.max(1)) {
+                s.set_threads(threads);
+                let is_auto = lang.eq_ignore_ascii_case("auto");
+                if is_auto && s.supports_bilingual() {
+                    let mut active = ActiveMode::BilingualBatch {
+                        state: s,
+                        pcm: Vec::new(),
+                        beam: beam.max(1),
+                        hotwords,
+                    };
+                    if drive_active(&mut active, &mut reader, &mut out, &mut pcm_buf) {
+                        return;
+                    }
+                    continue;
+                }
+
+                let resolved_lang = if is_auto {
+                    s.models.langs().first().copied().unwrap_or("fr")
+                } else {
+                    lang.as_str()
+                };
+                let models = s.model_for_lang(resolved_lang);
+                let mut tx = match Transcription::new(models, resolved_lang, beam.max(1)) {
                     Ok(t) => t,
                     Err(err) => {
                         emit_error(&mut out, err);
@@ -483,6 +771,80 @@ fn drive_active(
                     *samples += pcm_buf.len();
                     tx.push(pcm_buf);
                 }
+                ActiveMode::BilingualBatch { pcm, .. } => {
+                    pcm.extend_from_slice(pcm_buf);
+                }
+                ActiveMode::BilingualStream {
+                    state,
+                    session,
+                    active_lang,
+                    committed_text,
+                    sentence_pcm,
+                    sentence_checked,
+                    beam,
+                    low_cpu,
+                    hotwords,
+                    samples,
+                } => {
+                    *samples += pcm_buf.len();
+                    if sentence_pcm.len() < STREAM_LID_MAX_BUF_SAMPLES {
+                        let room = STREAM_LID_MAX_BUF_SAMPLES - sentence_pcm.len();
+                        let take = room.min(pcm_buf.len());
+                        sentence_pcm.extend_from_slice(&pcm_buf[..take]);
+                    }
+
+                    // Once we have ~1.35 s of the current sentence, check if the speaker
+                    // switched language (FR <-> EN) and hot-swap the active session cleanly.
+                    if !*sentence_checked
+                        && sentence_pcm.len() >= STREAM_LID_TRIGGER_SAMPLES
+                        && let Some(lid) = &state.lid
+                    {
+                        let speech_len = lid
+                            .speech_ranges(sentence_pcm)
+                            .map_or(0, |rs| rs.iter().map(|(a, b)| b - a).sum());
+                        if speech_len >= SAMPLE_RATE {
+                            *sentence_checked = true;
+                            let (detected, prob) = detect_segment_lang(
+                                lid,
+                                sentence_pcm,
+                                &["fr", "en"],
+                                active_lang,
+                                STREAM_SWITCH_CONFIDENCE,
+                            );
+                            if detected != *active_lang && prob >= STREAM_SWITCH_CONFIDENCE {
+                                let next_models = state.model_for_lang(&detected);
+                                if let Ok(mut next_session) = create_session(
+                                    next_models,
+                                    &detected,
+                                    *beam,
+                                    *low_cpu,
+                                    hotwords,
+                                ) {
+                                    *active_lang = detected;
+                                    let replay_evs = next_session.push(sentence_pcm);
+                                    *session = Box::new(next_session);
+                                    handle_bilingual_stream_events(
+                                        replay_evs,
+                                        committed_text,
+                                        sentence_pcm,
+                                        sentence_checked,
+                                        out,
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    let evs = session.push(pcm_buf);
+                    handle_bilingual_stream_events(
+                        evs,
+                        committed_text,
+                        sentence_pcm,
+                        sentence_checked,
+                        out,
+                    );
+                }
             }
             continue;
         }
@@ -507,14 +869,12 @@ fn drive_active(
                         let evs = session.finish();
                         handle_stream_events(evs, committed, out);
                         let text = join_words(committed);
-                        let words = words_out(committed);
                         let finish_ms = t0.elapsed().as_millis() as u64;
-                        let duration_ms = (*samples as u64 * 1000) / u64::from(SAMPLE_RATE);
+                        let duration_ms = (*samples as u64 * 1000) / SAMPLE_RATE as u64;
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
-                                words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -527,14 +887,119 @@ fn drive_active(
                             words.extend(piece);
                         }
                         let text = join_words(&words);
-                        let words = words_out(&words);
                         let finish_ms = t0.elapsed().as_millis() as u64;
-                        let duration_ms = (*samples as u64 * 1000) / u64::from(SAMPLE_RATE);
+                        let duration_ms = (*samples as u64 * 1000) / SAMPLE_RATE as u64;
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
-                                words,
+                                finish_ms,
+                                duration_ms,
+                            },
+                        );
+                    }
+                    ActiveMode::BilingualBatch {
+                        state,
+                        pcm,
+                        beam,
+                        hotwords,
+                    } => {
+                        let mut final_text = String::new();
+                        if let Some(lid) = &state.lid {
+                            let raw_ranges = lid.speech_ranges(pcm).unwrap_or_default();
+                            let segments = merge_speech_ranges(
+                                &raw_ranges,
+                                BATCH_MERGE_GAP_SAMPLES,
+                                BATCH_MAX_SEG_SAMPLES,
+                            );
+                            let mut prev_lang = "fr".to_string();
+                            for (s, e) in segments {
+                                let seg_pcm = &pcm[s..e];
+                                let (lang, _prob) = detect_segment_lang(
+                                    lid,
+                                    seg_pcm,
+                                    &["fr", "en"],
+                                    &prev_lang,
+                                    BATCH_SWITCH_CONFIDENCE,
+                                );
+                                prev_lang.clone_from(&lang);
+                                let models = state.model_for_lang(&lang);
+                                if let Ok(seg_text) =
+                                    decode_batch_segment(models, &lang, *beam, hotwords, seg_pcm)
+                                {
+                                    append_text_segment(&mut final_text, &seg_text);
+                                }
+                            }
+                        }
+                        let finish_ms = t0.elapsed().as_millis() as u64;
+                        let duration_ms = (pcm.len() as u64 * 1000) / SAMPLE_RATE as u64;
+                        emit(
+                            out,
+                            &OutEvent::Final {
+                                text: final_text,
+                                finish_ms,
+                                duration_ms,
+                            },
+                        );
+                    }
+                    ActiveMode::BilingualStream {
+                        state,
+                        session,
+                        active_lang,
+                        committed_text,
+                        sentence_pcm,
+                        sentence_checked,
+                        beam,
+                        hotwords,
+                        samples,
+                        ..
+                    } => {
+                        // If a short trailing sentence was never checked yet, classify it
+                        // before finalizing so a quick switch to EN/FR at the end isn't lost.
+                        let mut swapped_final = false;
+                        if !*sentence_checked
+                            && sentence_pcm.len() >= SAMPLE_RATE / 2
+                            && let Some(lid) = &state.lid
+                        {
+                            let (detected, prob) = detect_segment_lang(
+                                lid,
+                                sentence_pcm,
+                                &["fr", "en"],
+                                active_lang,
+                                STREAM_SWITCH_CONFIDENCE,
+                            );
+                            if detected != *active_lang && prob >= STREAM_SWITCH_CONFIDENCE {
+                                let models = state.model_for_lang(&detected);
+                                if let Ok(seg_text) = decode_batch_segment(
+                                    models,
+                                    &detected,
+                                    *beam,
+                                    hotwords,
+                                    sentence_pcm,
+                                ) {
+                                    append_text_segment(committed_text, &seg_text);
+                                    swapped_final = true;
+                                }
+                            }
+                        }
+
+                        if !swapped_final {
+                            let evs = session.finish();
+                            handle_bilingual_stream_events(
+                                evs,
+                                committed_text,
+                                sentence_pcm,
+                                sentence_checked,
+                                out,
+                            );
+                        }
+
+                        let finish_ms = t0.elapsed().as_millis() as u64;
+                        let duration_ms = (*samples as u64 * 1000) / SAMPLE_RATE as u64;
+                        emit(
+                            out,
+                            &OutEvent::Final {
+                                text: committed_text.clone(),
                                 finish_ms,
                                 duration_ms,
                             },
@@ -621,12 +1086,6 @@ mod tests {
             },
         ];
         assert_eq!(join_words(&words), "Hello, world");
-        let serialized = words_out(&words);
-        assert_eq!(serialized.len(), 3);
-        assert_eq!(serialized[0].word, "Hello");
-        assert!((serialized[2].start - 0.3).abs() < 1e-6);
-        assert!((serialized[2].end - 0.6).abs() < 1e-6);
-        assert!(serialized[1].join);
     }
 
     #[test]
@@ -635,5 +1094,25 @@ mod tests {
         buf.extend_from_slice(&((MAX_FRAME_BYTES + 1) as u32).to_le_bytes());
         let mut cursor = Cursor::new(buf);
         assert!(read_frame(&mut cursor).is_err());
+    }
+
+    #[test]
+    fn merges_short_pauses_and_splits_long_pauses() {
+        let ranges = vec![
+            (0, 16_000),      // 0..1s
+            (19_000, 40_000), // gap 3000 (< 7200) -> merge
+            (55_000, 80_000), // gap 15000 (> 7200) -> split!
+        ];
+        let merged = merge_speech_ranges(&ranges, BATCH_MERGE_GAP_SAMPLES, BATCH_MAX_SEG_SAMPLES);
+        assert_eq!(merged, vec![(0, 40_000), (55_000, 80_000)]);
+    }
+
+    #[test]
+    fn appends_segments_without_extra_spaces() {
+        let mut acc = String::new();
+        append_text_segment(&mut acc, "Bonjour le monde.");
+        append_text_segment(&mut acc, "   ");
+        append_text_segment(&mut acc, "Now speaking English.");
+        assert_eq!(acc, "Bonjour le monde. Now speaking English.");
     }
 }

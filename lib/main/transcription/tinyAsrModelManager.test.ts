@@ -62,6 +62,24 @@ describe('tinyAsrModelManager', () => {
       const frFallback = resolveTinyAsrPaths('fr', dir)
       expect(frFallback?.packId).toBe('en-es-it-pt')
       expect(frFallback?.lang).toBe('en')
+
+      // Bilingual auto mode activates once both packs and tinylid are installed
+      writeDummy(
+        path.join(dir, TINYASR_PACKS['fr-de'].fileName),
+        TINYASR_PACKS['fr-de'].minBytes,
+      )
+      writeDummy(
+        path.join(dir, TINYASR_SHARED_ASSETS.lid.fileName),
+        TINYASR_SHARED_ASSETS.lid.minBytes,
+      )
+      const autoPaths = resolveTinyAsrPaths('auto', dir)
+      expect(autoPaths?.lang).toBe('auto')
+      expect(autoPaths?.secondaryModelPath).toContain('en-es-it-pt.tzf')
+
+      // Single-language modes still load only one pack
+      const frOnly = resolveTinyAsrPaths('fr', dir)
+      expect(frOnly?.lang).toBe('fr')
+      expect(frOnly?.secondaryModelPath).toBeUndefined()
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

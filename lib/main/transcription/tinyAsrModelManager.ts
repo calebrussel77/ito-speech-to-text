@@ -87,8 +87,9 @@ export interface TinyAsrStatus {
 
 export interface TinyAsrResolvedPaths {
   packId: TinyAsrPackId
-  lang: 'fr' | 'en' | 'es'
+  lang: 'fr' | 'en' | 'es' | 'auto'
   modelPath: string
+  secondaryModelPath?: string
   vadPath: string
   paraPath: string
   lidPath?: string
@@ -167,6 +168,30 @@ export function resolveTinyAsrPaths(
   const status = getTinyAsrStatus(modelsDir)
   if (!status.sharedReady) return null
 
+  const lidPath = path.join(modelsDir, TINYASR_SHARED_ASSETS.lid.fileName)
+  const frInstalled = status.packs.some(p => p.id === 'fr-de' && p.installed)
+  const enInstalled = status.packs.some(
+    p => p.id === 'en-es-it-pt' && p.installed,
+  )
+
+  // Bilingual FR/EN auto-switching: active when the mode language is `auto`
+  // and both packs + tinylid are installed. Single-language modes keep only
+  // one pack in RAM.
+  if (language === 'auto' && frInstalled && enInstalled && status.lidReady) {
+    return {
+      packId: 'fr-de',
+      lang: 'auto',
+      modelPath: path.join(modelsDir, TINYASR_PACKS['fr-de'].fileName),
+      secondaryModelPath: path.join(
+        modelsDir,
+        TINYASR_PACKS['en-es-it-pt'].fileName,
+      ),
+      vadPath: path.join(modelsDir, TINYASR_SHARED_ASSETS.vad.fileName),
+      paraPath: path.join(modelsDir, TINYASR_SHARED_ASSETS.para.fileName),
+      lidPath,
+    }
+  }
+
   const preferred = resolvePackForLanguage(language)
   const pack =
     status.packs.find(p => p.id === preferred && p.installed) ??
@@ -180,7 +205,6 @@ export function resolveTinyAsrPaths(
         ? 'fr'
         : 'en'
 
-  const lidPath = path.join(modelsDir, TINYASR_SHARED_ASSETS.lid.fileName)
   return {
     packId: pack.id,
     lang,
@@ -250,6 +274,10 @@ export async function downloadTinyAsrPack(
   const shared = [
     { spec: TINYASR_SHARED_ASSETS.vad, stage: 'Downloading VAD' },
     { spec: TINYASR_SHARED_ASSETS.para, stage: 'Downloading paragraph model' },
+    {
+      spec: TINYASR_SHARED_ASSETS.lid,
+      stage: 'Downloading language detector',
+    },
   ]
   for (const item of shared) {
     const target = path.join(modelsDir, item.spec.fileName)

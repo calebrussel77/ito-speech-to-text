@@ -286,19 +286,20 @@ export class TinyAsrService extends EventEmitter {
   ): Promise<void> {
     this.clearIdleTimer()
     this.ensureSpawned()
-    if (this.loadedModelPath === paths.modelPath) return
+    const loadKey = `${paths.modelPath}|${paths.secondaryModelPath ?? ''}`
+    if (this.loadedModelPath === loadKey) return
 
-    // Single-flight: reuse any in-flight load for the same model instead of
+    // Single-flight: reuse any in-flight load for the same model set instead of
     // overwriting `pendingReady` and sending duplicate `load` commands.
-    if (this.loadPromise && this.loadingModelPath === paths.modelPath) {
+    if (this.loadPromise && this.loadingModelPath === loadKey) {
       return this.loadPromise
     }
     if (this.loadPromise) {
       await this.loadPromise.catch(() => {})
-      if (this.loadedModelPath === paths.modelPath) return
+      if (this.loadedModelPath === loadKey) return
     }
 
-    this.loadingModelPath = paths.modelPath
+    this.loadingModelPath = loadKey
     const promise = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingReady = null
@@ -307,11 +308,12 @@ export class TinyAsrService extends EventEmitter {
       this.pendingReady = { resolve, reject, timer }
       try {
         console.log(
-          `[TinyAsrService] Loading model ${paths.packId} (threads=${threads})`,
+          `[TinyAsrService] Loading model ${paths.packId}${paths.secondaryModelPath ? ' + bilingual secondary' : ''} (threads=${threads})`,
         )
         this.sendCommand({
           cmd: 'load',
           model_path: paths.modelPath,
+          secondary_model_path: paths.secondaryModelPath,
           vad_path: paths.vadPath,
           para_path: paths.paraPath,
           lid_path: paths.lidPath,
@@ -326,7 +328,7 @@ export class TinyAsrService extends EventEmitter {
     this.loadPromise = promise
     try {
       await promise
-      this.loadedModelPath = paths.modelPath
+      this.loadedModelPath = loadKey
     } finally {
       if (this.loadPromise === promise) {
         this.loadPromise = null
@@ -538,10 +540,16 @@ export async function transcribeFileWithTinyAsr(
         }
         if (data.length > 0) service.pushPcm(data)
       })
-      ff.on('error', err => reject(new Error(`ffmpeg unavailable: ${err.message}`)))
+      ff.on('error', err =>
+        reject(new Error(`ffmpeg unavailable: ${err.message}`)),
+      )
       ff.on('close', code => {
         if (code !== 0) {
-          reject(new Error(`ffmpeg failed (${code}): ${stderr.trim().slice(0, 300)}`))
+          reject(
+            new Error(
+              `ffmpeg failed (${code}): ${stderr.trim().slice(0, 300)}`,
+            ),
+          )
         } else {
           resolve()
         }
