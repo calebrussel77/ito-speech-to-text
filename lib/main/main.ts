@@ -45,6 +45,7 @@ import {
   wasAutoLaunchedAtLogin,
 } from './loginItem'
 import { startPillWatchdog } from './pillWatchdog'
+import { ensureTinyAsrLidIfBilingualReady } from './transcription/tinyAsrModelManager'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -224,6 +225,7 @@ app.whenReady().then(async () => {
       .catch(error =>
         console.warn('[main] Pending dictation recovery failed:', error),
       )
+    void ensureTinyAsrLidIfBilingualReady()
   }, 10_000)
 
   // Create system tray after audio recorder is initialized and devices are available

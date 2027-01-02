@@ -20,7 +20,10 @@ import {
   tinyAsrService,
   type StreamingTranscriptEvent,
 } from './transcription/TinyAsrService'
-import { resolveTinyAsrPaths } from './transcription/tinyAsrModelManager'
+import {
+  ensureTinyAsrLidIfBilingualReady,
+  resolveTinyAsrPaths,
+} from './transcription/tinyAsrModelManager'
 import { asrLanguageHint } from '../constants/modeLanguages'
 import { showNotification } from './notifications'
 import type { Mode } from './sqlite/models'
@@ -199,6 +202,10 @@ export class ItoStreamController {
         : null
 
     if (localPaths) {
+      if (mode.language === 'auto' && !localPaths.lidPath) {
+        // Non-blocking background fetch so the next Automatic dictation gets bilingual FR/EN.
+        void ensureTinyAsrLidIfBilingualReady()
+      }
       // Skip MP3 encoding entirely for local TinyASR modes to save CPU & RAM.
       this.discardEncoder()
       if (voiceModel.key === 'tinyasr-stream') {

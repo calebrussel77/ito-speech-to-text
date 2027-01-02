@@ -223,7 +223,7 @@ async function downloadAndGunzip(
 ): Promise<void> {
   const dir = path.dirname(targetPath)
   fs.mkdirSync(dir, { recursive: true })
-  const tmpPath = `${targetPath}.tmp`
+  const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
   const url = `${HF_BASE_URL}/${gzFileName}`
 
   const res = await fetch(url, { signal: AbortSignal.timeout(5 * 60_000) })
@@ -280,6 +280,9 @@ export async function downloadTinyAsrPack(
     },
   ]
   for (const item of shared) {
+    if (item.spec === TINYASR_SHARED_ASSETS.lid && lidDownloadPromise) {
+      await lidDownloadPromise.catch(() => {})
+    }
     const target = path.join(modelsDir, item.spec.fileName)
     if (fileOk(target, item.spec.minBytes) === 0) {
       onProgress?.({ stage: item.stage, percent: 0 })
@@ -305,6 +308,85 @@ export async function downloadTinyAsrPack(
   }
 
   return getTinyAsrStatus(modelsDir)
+}
+
+const LID_RETRY_COOLDOWN_MS = 5 * 60_000
+let lidDownloadPromise: Promise<boolean> | null = null
+let lastLidFailureAt = 0
+
+export type TinyAsrAssetDownloader = (
+  gzFileName: string,
+  targetPath: string,
+  minBytes: number,
+) => Promise<void>
+
+/**
+ * Silently downloads `tinylid.bin` in the background when both FR and EN
+ * packs are already installed (e.g. users upgrading from v0.1.14) so
+ * bilingual `auto` mode activates automatically without re-downloading packs.
+ * Single-flight with a failure cooldown to stay offline-friendly.
+ */
+export function ensureTinyAsrLidIfBilingualReady(
+  modelsDir = getTinyAsrModelsDir(),
+  options?: {
+    downloader?: TinyAsrAssetDownloader
+    now?: () => number
+    bypassCooldown?: boolean
+  },
+): Promise<boolean> {
+  const status = getTinyAsrStatus(modelsDir)
+  if (status.lidReady) return Promise.resolve(true)
+  if (!status.sharedReady) return Promise.resolve(false)
+
+  const frInstalled = status.packs.some(p => p.id === 'fr-de' && p.installed)
+  const enInstalled = status.packs.some(
+    p => p.id === 'en-es-it-pt' && p.installed,
+  )
+  if (!frInstalled || !enInstalled) return Promise.resolve(false)
+
+  if (lidDownloadPromise) return lidDownloadPromise
+
+  const now = options?.now ?? Date.now
+  if (
+    !options?.bypassCooldown &&
+    lastLidFailureAt > 0 &&
+    now() - lastLidFailureAt < LID_RETRY_COOLDOWN_MS
+  ) {
+    return Promise.resolve(false)
+  }
+
+  const downloader = options?.downloader ?? downloadAndGunzip
+  const target = path.join(modelsDir, TINYASR_SHARED_ASSETS.lid.fileName)
+
+  const run = (async () => {
+    try {
+      console.log(
+        '[TinyAsrModelManager] Both FR & EN packs installed without tinylid.bin — downloading language detector in background',
+      )
+      await downloader(
+        TINYASR_SHARED_ASSETS.lid.gzFileName,
+        target,
+        TINYASR_SHARED_ASSETS.lid.minBytes,
+      )
+      lastLidFailureAt = 0
+      console.log(
+        '[TinyAsrModelManager] tinylid.bin ready — bilingual FR/EN auto-switching enabled',
+      )
+      return true
+    } catch (error) {
+      lastLidFailureAt = now()
+      console.warn(
+        '[TinyAsrModelManager] Background tinylid.bin download failed:',
+        error instanceof Error ? error.message : String(error),
+      )
+      return false
+    } finally {
+      lidDownloadPromise = null
+    }
+  })()
+
+  lidDownloadPromise = run
+  return run
 }
 
 export function deleteTinyAsrPack(
