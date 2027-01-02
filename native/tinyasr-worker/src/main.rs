@@ -81,6 +81,14 @@ fn default_low_cpu() -> bool {
 }
 
 #[derive(Debug, Serialize)]
+struct WordOut {
+    word: String,
+    start: f32,
+    end: f32,
+    join: bool,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum OutEvent<'a> {
     Ready {
@@ -96,6 +104,7 @@ enum OutEvent<'a> {
     },
     Final {
         text: String,
+        words: Vec<WordOut>,
         finish_ms: u64,
         duration_ms: u64,
     },
@@ -122,6 +131,22 @@ fn emit_error(out: &mut impl Write, message: impl Into<String>) {
             message: message.into(),
         },
     );
+}
+
+fn words_out(words: &[Word]) -> Vec<WordOut> {
+    words_out_with_offset(words, 0.0)
+}
+
+fn words_out_with_offset(words: &[Word], offset_sec: f32) -> Vec<WordOut> {
+    words
+        .iter()
+        .map(|w| WordOut {
+            word: w.text.clone(),
+            start: w.start + offset_sec,
+            end: w.end + offset_sec,
+            join: w.join,
+        })
+        .collect()
 }
 
 fn join_words(words: &[Word]) -> String {
@@ -385,7 +410,7 @@ fn decode_batch_segment(
     beam: usize,
     hotwords: &[String],
     pcm: &[f32],
-) -> Result<String, String> {
+) -> Result<(String, Vec<Word>), String> {
     let mut tx = Transcription::new(models, lang, beam.max(1))?;
     if !hotwords.is_empty() {
         let refs: Vec<&str> = hotwords.iter().map(String::as_str).collect();
@@ -397,7 +422,8 @@ fn decode_batch_segment(
     for piece in tx {
         words.extend(piece);
     }
-    Ok(join_words(&words))
+    let text = join_words(&words);
+    Ok((text, words))
 }
 
 enum ActiveMode<'m> {
@@ -869,12 +895,14 @@ fn drive_active(
                         let evs = session.finish();
                         handle_stream_events(evs, committed, out);
                         let text = join_words(committed);
+                        let words = words_out(committed);
                         let finish_ms = t0.elapsed().as_millis() as u64;
                         let duration_ms = (*samples as u64 * 1000) / SAMPLE_RATE as u64;
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
+                                words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -887,12 +915,14 @@ fn drive_active(
                             words.extend(piece);
                         }
                         let text = join_words(&words);
+                        let words = words_out(&words);
                         let finish_ms = t0.elapsed().as_millis() as u64;
                         let duration_ms = (*samples as u64 * 1000) / SAMPLE_RATE as u64;
                         emit(
                             out,
                             &OutEvent::Final {
                                 text,
+                                words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -905,6 +935,7 @@ fn drive_active(
                         hotwords,
                     } => {
                         let mut final_text = String::new();
+                        let mut final_words = Vec::new();
                         if let Some(lid) = &state.lid {
                             let raw_ranges = lid.speech_ranges(pcm).unwrap_or_default();
                             let segments = merge_speech_ranges(
@@ -924,10 +955,12 @@ fn drive_active(
                                 );
                                 prev_lang.clone_from(&lang);
                                 let models = state.model_for_lang(&lang);
-                                if let Ok(seg_text) =
+                                if let Ok((seg_text, seg_words)) =
                                     decode_batch_segment(models, &lang, *beam, hotwords, seg_pcm)
                                 {
                                     append_text_segment(&mut final_text, &seg_text);
+                                    let offset_sec = s as f32 / SAMPLE_RATE as f32;
+                                    final_words.extend(words_out_with_offset(&seg_words, offset_sec));
                                 }
                             }
                         }
@@ -937,6 +970,7 @@ fn drive_active(
                             out,
                             &OutEvent::Final {
                                 text: final_text,
+                                words: final_words,
                                 finish_ms,
                                 duration_ms,
                             },
@@ -970,7 +1004,7 @@ fn drive_active(
                             );
                             if detected != *active_lang && prob >= STREAM_SWITCH_CONFIDENCE {
                                 let models = state.model_for_lang(&detected);
-                                if let Ok(seg_text) = decode_batch_segment(
+                                if let Ok((seg_text, _)) = decode_batch_segment(
                                     models,
                                     &detected,
                                     *beam,
@@ -1000,6 +1034,7 @@ fn drive_active(
                             out,
                             &OutEvent::Final {
                                 text: committed_text.clone(),
+                                words: Vec::new(),
                                 finish_ms,
                                 duration_ms,
                             },
@@ -1086,6 +1121,12 @@ mod tests {
             },
         ];
         assert_eq!(join_words(&words), "Hello, world");
+        let shifted = words_out_with_offset(&words, 10.0);
+        assert_eq!(shifted.len(), 3);
+        assert_eq!(shifted[0].word, "Hello");
+        assert!((shifted[2].start - 10.3).abs() < 1e-5);
+        assert!((shifted[2].end - 10.6).abs() < 1e-5);
+        assert!(shifted[1].join);
     }
 
     #[test]
